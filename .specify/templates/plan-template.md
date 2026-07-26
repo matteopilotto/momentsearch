@@ -40,7 +40,22 @@
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-[Gates determined based on constitution file]
+Gates derive from `.specify/memory/constitution.md`. Mark each PASS / VIOLATION / N/A.
+
+- [ ] **I. Simplicity First** — Minimum code for the stated problem. No speculative abstractions,
+      no unrequested config knobs. Any new knob appears in *both* `src/config.py` and `.env.example`.
+- [ ] **II. Surgical Changes** — Every changed line traces to the request. No adjacent refactors,
+      reformatting, or deletion of unrelated dead code.
+- [ ] **III. Retrieval Stays Keyless (NON-NEGOTIABLE)** — No retrieval path requires an LLM or
+      embeddings API key. CLIP and bge still run locally; `_fallback_answer` still covers no-LLM.
+- [ ] **IV. Multi-Tenancy Everywhere (NON-NEGOTIABLE)** — Every new bucket key, Postgres row, and
+      Qdrant point is `user_id`-tagged; every query, upsert, and delete is `user_id`-filtered.
+      Storage keys are server-chosen. No collection-per-user.
+- [ ] **V. Heavy Work Stays Out of the API Process** — The API only schedules Prefect runs and
+      returns; CPU-bound or long-running work lives in the worker.
+
+Violations of III or IV are blocking and cannot be waived. Other violations must be justified in
+Complexity Tracking below.
 
 ## Project Structure
 
