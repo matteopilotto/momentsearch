@@ -108,7 +108,8 @@ async def upload_direct(video_id: str, key: str, request: Request,
 # ── Register (returns 202 instantly; a worker does the heavy lifting) ─────────
 
 class RegisterRequest(BaseModel):
-    url: str | None = None        # YouTube
+    kind: str = "video"            # "video" (default) | "paper"
+    url: str | None = None        # YouTube / paper PDF URL
     video_id: str | None = None   # upload (from /presign)
     key: str | None = None        # upload (from /presign)
     title: str | None = None
@@ -116,7 +117,19 @@ class RegisterRequest(BaseModel):
 
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
 def register(req: RegisterRequest, uid: str = Depends(user_id)):
-    if req.url:
+    if req.kind not in ("video", "paper"):
+        raise HTTPException(400, "Unknown kind.")
+
+    if req.kind == "paper":
+        if not req.url or not re.match(r"^https?://", req.url, re.IGNORECASE):
+            raise HTTPException(400, "A paper requires an http(s) url.")
+        if req.video_id or req.key:
+            raise HTTPException(400, "No client-supplied storage key exists for a paper.")
+        paper_id = f"pp_{uuid.uuid4().hex[:10]}"
+        row = db.upsert_pending({"id": paper_id, "user_id": uid, "source": "pdf_url",
+                                 "url": req.url, "storage_key": None,
+                                 "source_hash": None, "title": req.title, "kind": "paper"})
+    elif req.url:
         m = _YT_RE.search(req.url)
         if not m:
             raise HTTPException(400, "Not a recognizable YouTube URL.")
@@ -151,7 +164,7 @@ def register(req: RegisterRequest, uid: str = Depends(user_id)):
 
 # ── Status / lifecycle ─────────────────────────────────────────────────────────
 
-_PUBLIC_FIELDS = ("id", "source", "url", "title", "status", "error",
+_PUBLIC_FIELDS = ("id", "kind", "source", "url", "title", "status", "error",
                   "frame_count", "progress", "attempts", "created_at", "updated_at")
 
 
