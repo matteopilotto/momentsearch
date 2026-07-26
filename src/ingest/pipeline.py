@@ -19,6 +19,7 @@ row; Prefect Cloud's UI is the operational view (logs, retries, run history).
 """
 from __future__ import annotations
 
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -154,9 +155,76 @@ def t_transcript(video_id: str, user_id: str) -> int:
         return 0
 
 
+@task(name="ingest-paper", retries=1, retry_delay_seconds=30)
+def t_ingest_paper(video_id: str, user_id: str) -> tuple[int | None, str | None]:
+    """Fetch -> parse -> chunk -> embed -> index a PDF paper: this REPLACES
+    fetch->sample->embed->transcript for kind="paper" rows (the flow branches
+    before ever reaching those tasks). Nothing durable is written beyond the
+    manifest row and its chunks (FR-027) — the PDF itself is worker scratch,
+    unlinked below regardless of outcome.
+
+    Returns (chunks_indexed, None) normally, or (None, dup_id) when the fetched
+    content duplicates an already-indexed paper for this user.
+    """
+    from ..config import TEXT_EMBED_VERSION
+    from ..rag.embeddings import embed_docs
+    from . import paper as paper_mod
+
+    db.set_status(video_id, "fetching")
+    row = db.get_video(video_id)
+    if row is None:
+        raise ValueError(f"no manifest row for {video_id}")
+
+    scratch = Path(tempfile.gettempdir()) / "momentsearch"
+    path, source_hash = paper_mod.fetch_pdf(row["url"], scratch)
+    try:
+        db.set_status(video_id, "fetching", source_hash=source_hash)
+        dup = db.find_duplicate(user_id, source_hash, exclude_id=video_id)
+        if dup:
+            db.set_status(video_id, "skipped", error=f"duplicate of {dup['id']}")
+            return None, dup["id"]
+
+        db.set_status(video_id, "embedding", progress=0.0)
+        pages = paper_mod.parse_pages(path)
+        if not any(p.strip() for p in pages):
+            raise ValueError("no extractable text (scanned or image-only PDF?)")
+        chunks = paper_mod.chunk_pages(pages)
+        # FR-001a: a derived title must never overwrite an operator-supplied
+        # one — set_status's title = COALESCE(%s, title) would do exactly
+        # that if we always passed a derived title, so only derive when unset.
+        derived_title = None if row["title"] else paper_mod.derive_title(path, row["url"])
+
+        vector_store.ensure_text_collection()
+        vector_store.delete_video(user_id, video_id)  # drop stale points from prior runs
+        vecs = embed_docs([c["text"] for c in chunks])
+        vector_store.upsert_chunks(user_id, video_id, vecs, payloads=[
+            {"user_id": user_id, "video_id": video_id, "modality": "text",
+             "kind": "paper", "page": c["page"], "text": c["text"],
+             "embed_version": TEXT_EMBED_VERSION} for c in chunks])
+
+        db.set_status(video_id, "indexed", title=derived_title, frame_count=len(chunks),
+                      embed_version=TEXT_EMBED_VERSION, progress=1.0)
+        return len(chunks), None
+    finally:
+        path.unlink(missing_ok=True)
+
+
 @flow(name="ms-ingest-video", log_prints=True, timeout_seconds=3600)
 def ingest_video(video_id: str, user_id: str) -> dict:
     attempt = db.bump_attempts(video_id)
+    row = db.get_video(video_id)
+    if row is not None and row.get("kind") == "paper":
+        try:
+            n, dup_id = t_ingest_paper(video_id, user_id)
+            if dup_id:
+                print(f"[ingest] {video_id} skipped (duplicate of {dup_id})")
+                return {"video_id": video_id, "skipped": True}
+            print(f"[ingest] {video_id} indexed: {n} paper chunks (attempt {attempt})")
+            return {"video_id": video_id, "chunks": n}
+        except Exception as exc:
+            db.set_status(video_id, "failed", error=f"{type(exc).__name__}: {exc}")
+            raise  # Prefect marks the run Failed; full trace in the Cloud UI
+
     path: str | None = None
     try:
         path = t_fetch(video_id, user_id)
