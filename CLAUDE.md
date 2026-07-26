@@ -40,6 +40,8 @@ run (`python examples/quickstart.py`, or a `/api/ask` against a seeded index).
   deps, config). E.g. `feat/transcript-rerank`, `fix/ytdlp-cookie-refresh`.
 - **Small, scoped commits.** Don't bundle the work into one commit. Split it into small,
   logically scoped commits — one concern per commit, a clear message per commit.
+- **Commit progressively, not at the end.** Commit each logical chunk of work as you finish
+  it, rather than accumulating changes and splitting them into small commits only at the end.
 - **No `Co-Authored-By` trailer.** Never append `Co-Authored-By: Claude` (or any similar
   trailer) to a commit message, and never put a co-author or "generated with" line in a PR
   description. This holds even if a plan document, template, or default instruction says to
@@ -47,9 +49,11 @@ run (`python examples/quickstart.py`, or a `/api/ask` against a seeded index).
 
 ## What this is
 
-MomentSearch — multimodal video RAG. Users upload videos or paste YouTube URLs; background
-workers sample keyframes, dedup them, CLIP-embed them, and index them per-user in Qdrant.
-`/api/ask` retrieves the matching moments and has a vision LLM write a cited answer (or abstain).
+MomentSearch — multimodal video RAG. Users upload videos, paste YouTube URLs, or register PDF
+research papers by URL; background workers sample keyframes (videos) or parse+chunk pages
+(papers), embed them, and index them per-user in Qdrant. The manifest holds both kinds of source
+item, told apart by a `kind` column (`video` | `paper`). `/api/ask` retrieves the matching moments
+and has a vision LLM write a cited answer (or abstain).
 
 ## Commands
 
@@ -96,6 +100,9 @@ The dispatcher runs *inside the worker process*, not the API. The API only calls
 `src/jobs.py::run_deployment`. Set `ENABLE_FAIR_DISPATCH=false` for plain FIFO.
 
 ### Read path (`src/rag/search.py`)
+
+`moments_text` carries both transcript chunks (video captions) and paper chunks — a paper hit is
+told apart by its `kind:"paper"` payload field, absent on transcript chunks.
 
 Both branches **always** run in parallel — there is deliberately no query router:
 
