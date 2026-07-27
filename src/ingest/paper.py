@@ -8,6 +8,7 @@ parses it) never loads the library.
 from __future__ import annotations
 
 import hashlib
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,20 @@ from pathlib import Path
 MAX_PAGES = 500
 CHUNK_CHARS = 1000
 MIN_CHUNK_CHARS = 120
+MIN_TITLE_CHARS = 12
+MAX_TITLE_LINES = 3
+
+# Page 1 of a paper usually opens with a venue banner or a legal footnote, not
+# the title. These are general categories, never per-paper strings.
+_TITLE_JUNK = re.compile(
+    r"^\s*(published as|under review|preprint|to appear|proceedings|arxiv:|doi:|issn|"
+    r"copyright|©|accepted (at|as|to)|submitted to|journal of|workshop|"
+    r"provided proper attribution|permission to make|licensed under|creative commons|"
+    r"\d{4}\s*$)", re.I)
+# A line that means the title block is over.
+_TITLE_STOP = re.compile(r"(@|\babstract\b|\bintroduction\b|university|institute)", re.I)
+# The accumulated title still looks unfinished -> keep joining the next line.
+_TITLE_CONT = re.compile(r"[-:,]$|\b(for|of|and|the|with|in|to|via|a|an|on|at)$", re.I)
 
 _USER_AGENT = "Mozilla/5.0 (compatible; MomentSearch/1.0; +https://github.com/traversaal-ai/momentsearch)"
 _TIMEOUT_S = 30
@@ -120,8 +135,6 @@ def _split_page(text: str) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    import re
-
     sentences = re.split(r"(?<=[.!?])\s+", text)
     units: list[str] = []
     buf = ""
@@ -147,12 +160,32 @@ def derive_title(path: Path, url: str) -> str:
 
     if reader.pages:
         first_page_text = reader.pages[0].extract_text() or ""
-        for line in first_page_text.splitlines():
-            line = line.strip()
-            if line:
-                return line
+        heading = _title_from_first_page(first_page_text)
+        if heading:
+            return heading
 
     return Path(url).stem or "Untitled paper"
+
+
+def _title_from_first_page(text: str) -> str:
+    """First real heading on page 1: skip venue/legal boilerplate, join
+    continuation lines, and repair hyphens broken across a line break."""
+    out: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or _TITLE_JUNK.match(line):
+            continue
+        if _TITLE_STOP.search(line):
+            if out:
+                break
+            continue
+        out.append(line)
+        joined = " ".join(out)
+        if len(joined) >= MIN_TITLE_CHARS and not _TITLE_CONT.search(joined):
+            break
+        if len(out) >= MAX_TITLE_LINES:
+            break
+    return re.sub(r"(\w)-\s+(\w)", r"\1\2", re.sub(r"\s+", " ", " ".join(out))).strip()
 
 
 def _looks_like_filename(title: str) -> bool:

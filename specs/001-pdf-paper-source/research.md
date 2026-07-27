@@ -200,6 +200,29 @@ and worker could legitimately disagree about it.
   `/Title` (rejected if blank or obviously a filename artefact) → the first non-empty line of page
   1 → the URL's filename stem. An operator-supplied title always wins.
 
+  The page-1 fallback is not a bare "first non-empty line": most real academic PDFs open page 1
+  with a venue banner or legal footnote, not the title (11/12 well-known arXiv papers had no
+  `/Title` metadata, so this fallback is the path that actually runs). A junk-line filter, a
+  continuation-line joiner (up to 3 lines, while the accumulated text looks unfinished), and a
+  de-hyphenation pass raised measured accuracy from 3/12 exact to **10/12 exact, 11/12
+  correct-prefix** across `AN IMAGE IS WORTH 16X16 WORDS`, `Attention Is All You Need`,
+  `Generative Adversarial Nets`, `BERT`, `ResNet`, `ADAM`, `LoRA`, `Chinchilla`,
+  `Chain-of-Thought`, `Llama 2`, `Whisper`, and `CLIP`. Implemented in
+  `_title_from_first_page()` in `src/ingest/paper.py`.
+
+  Residual limitations, documented rather than chased further (font/layout analysis would recover
+  12/12 but was rejected as disproportionate to this heuristic's scope):
+  - **Multi-line legal boilerplate**: only the first line is matched against the junk regex; a
+    continuation line of the same boilerplate block can still be picked (this is why "Attention Is
+    All You Need" landed on a permissions-footnote line in one rendering). A "skip the whole junk
+    block until a blank line" variant was tried and made things worse (10/12 → 8/12) because
+    `extract_text()` doesn't reliably emit blank lines between blocks — not worth retrying.
+  - **Occasional truncation** when a title's first line ends on a word the continuation regex
+    doesn't flag (e.g. "Chain-of-Thought ... Reasoning" loses "in Large Language Models") — correct
+    prefix, incomplete tail.
+  - **Small-caps spacing artifacts** (`"ADAM: A M ETHOD"`, `"L OW-R ANK"`) — an artifact of how
+    `pypdf` emits small-caps glyph runs; cosmetic, and fixing it needs font-level analysis.
+
 **Implementation note that is easy to get wrong**: `db.set_status(...)` writes
 `title = COALESCE(%s, title)`, so passing a derived title *overwrites* an operator-supplied one —
 the opposite of FR-001a. The worker must therefore read the row and pass the derived title **only
