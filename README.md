@@ -10,7 +10,9 @@ sample keyframes, dedup them, embed them with CLIP and index them per-user in
 [Qdrant](https://qdrant.tech). Ask a question and it retrieves the most
 relevant moments and (optionally) has **your own vision LLM** read those
 frames and write a cited answer — or honestly abstain when the evidence isn't
-there.
+there. Users can also register **PDF research papers** by URL — a second kind
+of source item in the same manifest, chunked and indexed into the same text
+collection (`moments_text`) as YouTube transcripts, and cited by page.
 
 > **Visual-first, multimodal for YouTube.** The core is *visual* — CLIP over
 > sampled frames, so it works on silent footage, screen recordings, sports,

@@ -167,6 +167,9 @@ EMBED_VERSION = os.getenv("EMBED_VERSION", f"{CLIP_MODEL}-v1")
 # (~0.7) live on different scales, so raw-score comparison is meaningless.
 # Uploaded files have no captions, so this is YouTube-only; a video with no
 # captions just indexes visually (the branch is skipped, never fatal).
+# Papers (kind="paper") also depend on this flag: their chunks live in this
+# same text collection, so ENABLE_TRANSCRIPT=false still indexes a paper but
+# makes it unsearchable — nothing reads that collection when the branch is off.
 ENABLE_TRANSCRIPT = _envbool("ENABLE_TRANSCRIPT", True)
 TEXT_COLLECTION = os.getenv("TEXT_COLLECTION", "moments_text")
 # Transcript-branch embedding PROVIDER — env decides the model:

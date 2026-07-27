@@ -36,10 +36,10 @@ def pool() -> ConnectionPool:
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ms_videos (
-    id           TEXT PRIMARY KEY,           -- yt_<id> | up_<uuid>
+    id           TEXT PRIMARY KEY,           -- yt_<id> | up_<uuid> | pp_<uuid>
     user_id      TEXT NOT NULL,
-    source       TEXT NOT NULL,              -- youtube | upload
-    url          TEXT,                       -- YouTube URL (source=youtube)
+    source       TEXT NOT NULL,              -- youtube | upload | pdf_url
+    url          TEXT,                       -- YouTube URL (source=youtube) / PDF URL (source=pdf_url)
     storage_key  TEXT,                       -- uploads/<user>/<id>.<ext> (source=upload)
     source_hash  TEXT,                       -- sha256 of the file / yt video id
     title        TEXT,
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS ms_videos (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE ms_videos ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'video';
 CREATE INDEX IF NOT EXISTS ms_videos_user_idx   ON ms_videos (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ms_videos_status_idx ON ms_videos (status);
 CREATE INDEX IF NOT EXISTS ms_videos_hash_idx   ON ms_videos (user_id, source_hash);
@@ -77,12 +78,13 @@ def init_schema() -> None:
 
 def upsert_pending(video: dict[str, Any]) -> dict:
     """Insert a video as pending; re-submitting an existing id resets it."""
+    video = {"kind": "video", **video}
     with pool().connection() as conn:
         row = conn.execute(
             """
-            INSERT INTO ms_videos (id, user_id, source, url, storage_key, source_hash, title, status)
+            INSERT INTO ms_videos (id, user_id, source, url, storage_key, source_hash, title, status, kind)
             VALUES (%(id)s, %(user_id)s, %(source)s, %(url)s, %(storage_key)s,
-                    %(source_hash)s, %(title)s, 'pending')
+                    %(source_hash)s, %(title)s, 'pending', %(kind)s)
             ON CONFLICT (id) DO UPDATE SET
                 url = COALESCE(EXCLUDED.url, ms_videos.url),
                 storage_key = COALESCE(EXCLUDED.storage_key, ms_videos.storage_key),
