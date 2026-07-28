@@ -22,10 +22,10 @@ from .embeddings import embed_query, embed_text
 ABSTAIN = ("I couldn't find that in your videos — nothing indexed looks "
            "related to the question (neither what's on screen nor what's said).")
 
-# A fixed rule, not a configurable knob (FR-015a): a paper's own citations are
-# capped so it can't crowd out every other source when it matches broadly.
-# Videos are never capped.
-MAX_CITATIONS_PER_PAPER = 3
+# A fixed rule, not a configurable knob (FR-015a/FR-031): a paper's or a
+# deck's own citations are capped so it can't crowd out every other source
+# when it matches broadly. Videos are never capped.
+MAX_CITATIONS_PER_DOCUMENT = 3
 
 
 def _seconds(ms: int) -> str:
@@ -49,27 +49,38 @@ def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
             out.append({**h, "modality": modality, "rrf": 1.0 / (RRF_K + rank), "t": t})
         return out
 
+    def locator(h: dict) -> Any:
+        # The one kind-aware key: a paper's page, a deck's slide, or None for
+        # a video (which has no locator, only time). Never both at once — a
+        # video_id belongs to exactly one kind.
+        if h.get("kind") == "paper":
+            return h.get("page")
+        if h.get("kind") == "deck":
+            return h.get("slide")
+        return None
+
     windows: list[dict] = []
     # Hits arrive best-first (rrf desc), so the first hit landing in a window for
     # a given modality is that modality's best hit there.
     for h in sorted(ranked(visual_hits, "frame") + ranked(text_hits, "text"),
                     key=lambda x: x["rrf"], reverse=True):
-        is_paper = h.get("kind") == "paper"
-        if is_paper:
-            # A paper has no time — bucket by (video_id, page) instead, or every
-            # chunk would land at t=0.0 and collapse into one window (SC-003).
+        loc = locator(h)
+        if loc is not None:
+            # A paper or a deck slide has no time — bucket by (video_id,
+            # locator) instead, or every chunk would land at t=0.0 and
+            # collapse into one window (SC-003).
             w = next((w for w in windows if w["video_id"] == h["video_id"]
-                      and w.get("page") == h.get("page")), None)
+                      and w.get("locator") == loc), None)
         else:
             # Video predicate, character-for-character unchanged, plus excluding
-            # paper windows (which never share a video_id with a video anyway).
+            # locator-carrying windows (which never share a video_id with a video anyway).
             w = next((w for w in windows if w["video_id"] == h["video_id"]
-                      and not w.get("is_paper")
+                      and w.get("locator") is None
                       and abs(w["t"] - h["t"]) <= FUSION_WINDOW_S), None)
         if w is None:
             w = {"video_id": h["video_id"], "t": h["t"], "rrf": 0.0,
                  "modalities": set(), "frame": None, "text": None,
-                 "is_paper": is_paper, "page": h.get("page") if is_paper else None}
+                 "kind": h.get("kind"), "locator": loc}
             windows.append(w)
         w["modalities"].add(h["modality"])
         slot = "frame" if h["modality"] == "frame" else "text"
@@ -82,24 +93,28 @@ def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
     for w in windows:
         # Score = best frame + best transcript hit; ×boost when BOTH modalities
         # agree at this instant (two independent signals = strongest evidence).
+        # A document (paper/deck) slot is one artifact observed twice, not
+        # independent corroboration, so the boost applies only to videos
+        # (D-009/FR-032) — a no-op for papers, which never produce a frame hit.
         w["rrf"] = (w["frame"]["rrf"] if w["frame"] else 0.0) + \
                    (w["text"]["rrf"] if w["text"] else 0.0)
-        if {"frame", "text"} <= w["modalities"]:
+        if w.get("locator") is None and {"frame", "text"} <= w["modalities"]:
             w["rrf"] *= CROSS_MODAL_BOOST
     windows.sort(key=lambda w: w["rrf"], reverse=True)
     return windows
 
 
-def _cap_per_paper(windows: list[dict]) -> list[dict]:
-    """After the RRF sort: keep at most MAX_CITATIONS_PER_PAPER windows per
-    paper id (its best-ranked pages survive), dropping the rest so their slots
-    fall to the next-ranked evidence of any kind. Videos are never capped."""
+def _cap_per_document(windows: list[dict]) -> list[dict]:
+    """After the RRF sort: keep at most MAX_CITATIONS_PER_DOCUMENT windows per
+    document (paper or deck) id (its best-ranked locators survive), dropping
+    the rest so their slots fall to the next-ranked evidence of any kind.
+    Videos are never capped."""
     seen: dict[str, int] = {}
     kept = []
     for w in windows:
-        if w.get("is_paper"):
+        if w.get("locator") is not None:
             n = seen.get(w["video_id"], 0)
-            if n >= MAX_CITATIONS_PER_PAPER:
+            if n >= MAX_CITATIONS_PER_DOCUMENT:
                 continue
             seen[w["video_id"]] = n + 1
         kept.append(w)
@@ -132,6 +147,19 @@ def _media_url(video: dict | None, user_id: str, video_id: str) -> str | None:
     return f"/api/video/{video_id}?u={user_id}"
 
 
+def _deck_deeplink(video: dict | None, video_id: str, user_id: str, slide: int) -> str:
+    """A slide deck's deeplink always opens the *source*, never a player
+    (FR-034/SC-005): the original URL for a URL-registered deck, or the
+    stored object for an uploaded one — either way with #page=<slide>."""
+    if video and video.get("url"):
+        return f"{video['url']}#page={slide}"
+    if video and video.get("storage_key"):
+        base = (storage.presign_get(video["storage_key"]) if storage.presign_capable()
+               else f"/api/video/{video_id}?u={user_id}")
+        return f"{base}#page={slide}"
+    return f"/api/video/{video_id}?u={user_id}#page={slide}"
+
+
 def retrieve(question: str, user_id: str, *, top_k: int | None = None,
              video_id: str | None = None,
              video_ids: list[str] | None = None) -> dict[str, Any]:
@@ -157,14 +185,14 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
                                          video_ids=video_ids)
         best_text = thits[0]["score"] if thits else 0.0
 
-    windows = _cap_per_paper(_fuse(vhits, thits))[:k]
+    windows = _cap_per_document(_fuse(vhits, thits))[:k]
     videos = db.videos_by_ids(sorted({w["video_id"] for w in windows}))
     citations = []
     for i, w in enumerate(windows, 1):
         vid = w["video_id"]
         meta = videos.get(vid)
         fr, tx = w["frame"], w["text"]
-        if w.get("is_paper"):
+        if w.get("kind") == "paper":
             # No time anchor exists for a paper — no ms/timestamp/idx/thumbnail/
             # media_url, and the deeplink targets the page instead of a second (FR-016).
             citations.append({
@@ -174,16 +202,42 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
                 "title": (meta or {}).get("title") or vid,
                 "url": (meta or {}).get("url"),
                 "source": (meta or {}).get("source"),
-                "page": w["page"],
+                "page": w["locator"],
+                "slide": None,
                 "ms": None,
                 "timestamp": None,
                 "idx": None,
                 "thumbnail": None,
                 "media_url": None,
-                "deeplink": f"{(meta or {}).get('url') or ''}#page={w['page']}",
+                "deeplink": f"{(meta or {}).get('url') or ''}#page={w['locator']}",
                 "score": round(w["rrf"], 4),
                 "transcript": (tx or {}).get("text"),
                 "modalities": ["text"],
+            })
+            continue
+        if w.get("kind") == "deck":
+            # No time anchor exists for a deck slide either — the thumbnail is
+            # ALWAYS present (computed from the slide number, never a Qdrant
+            # lookup) even when only the text branch hit (FR-035/D-015).
+            slide = w["locator"]
+            citations.append({
+                "n": i,
+                "kind": "deck",
+                "video_id": vid,
+                "title": (meta or {}).get("title") or vid,
+                "url": (meta or {}).get("url"),
+                "source": (meta or {}).get("source"),
+                "page": None,
+                "slide": slide,
+                "ms": None,
+                "timestamp": None,
+                "idx": slide,
+                "thumbnail": _thumb_url(user_id, vid, slide),
+                "media_url": None,
+                "deeplink": _deck_deeplink(meta, vid, user_id, slide),
+                "score": round(w["rrf"], 4),
+                "transcript": (tx or {}).get("text"),
+                "modalities": sorted(w["modalities"]),
             })
             continue
         # Anchor on the frame's exact timestamp when there is one (precise visual
@@ -198,6 +252,7 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
             "url": (meta or {}).get("url"),
             "source": (meta or {}).get("source"),
             "page": None,
+            "slide": None,
             "ms": ms,
             "timestamp": _seconds(ms),
             "idx": idx,
@@ -212,9 +267,14 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
 
 
 def _where(c: dict[str, Any]) -> str:
-    """A paper has no timestamp (Principle III: the no-LLM path must still
-    work), so describe its page instead of reading a None timestamp."""
-    return f"page {c['page']}" if c.get("kind") == "paper" else c["timestamp"]
+    """A paper or a deck slide has no timestamp (Principle III: the no-LLM
+    path must still work), so describe its page/slide instead of reading a
+    None timestamp."""
+    if c.get("kind") == "paper":
+        return f"page {c['page']}"
+    if c.get("kind") == "deck":
+        return f"slide {c['slide']}"
+    return c["timestamp"]
 
 
 def _fallback_answer(citations: list[dict[str, Any]]) -> str:
@@ -222,7 +282,7 @@ def _fallback_answer(citations: list[dict[str, Any]]) -> str:
     similarity, not synthesis."""
     top = citations[0]
     top_where = _where(top)
-    label = "Closest match" if top.get("kind") == "paper" else "Closest visual match"
+    label = "Closest match" if top.get("kind") in ("paper", "deck") else "Closest visual match"
     where = f"{top['title']} at {top_where}" if top.get("title") else top_where
     others = ", ".join(f"{_where(c)} [{c['n']}]" for c in citations[1:4])
     msg = f"{label}: {where} [{top['n']}] (similarity {top['score']})."
@@ -257,7 +317,8 @@ def _build_moments(user_id: str, citations: list[dict[str, Any]]) -> list[dict]:
     with ThreadPoolExecutor(max_workers=6) as ex:
         images = list(ex.map(frame_bytes, citations))
     return [{"image": img, "transcript": c.get("transcript"), "timestamp": c["timestamp"],
-             "page": c.get("page"), "title": c.get("title")} for img, c in zip(images, citations)]
+             "page": c.get("page"), "slide": c.get("slide"), "title": c.get("title")}
+            for img, c in zip(images, citations)]
 
 
 def resolve_llm(user_id: str) -> tuple[llm.LLMConfig | None, str]:
