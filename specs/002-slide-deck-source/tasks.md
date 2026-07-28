@@ -142,9 +142,9 @@ Single Python package at the repo root: `src/` (API, worker, ingest, rag), `ui/i
 
 **This story requires zero new code** (R-016, D-011) — it is the payoff of reusing the manifest and the existing status vocabulary. It is verification work; a failure here is a regression, not a gap.
 
-- [ ] T044 [US4] Confirm by inspection that `src/dispatcher.py`, `src/db.py::wfq_claim`/`count_inflight`, and `VIDEO_STATUSES`/`INFLIGHT_STATUSES` in `src/config.py` are **unmodified** by this feature, and that deck ingest introduces no status value outside the existing vocabulary (FR-007/FR-041, R-016)
-- [ ] T045 [US4] Run the fair-scheduling scenario from [quickstart.md](./quickstart.md) §4 and record the `[dispatch] admitted …` lines showing tenant B's video admitted within the first 2 rounds and in-flight never exceeding the ceiling with decks counted (FR-040/FR-041, SC-013)
-- [ ] T046 [US4] Verify atomic claiming and dispatch-failure recovery: with two schedulers running, each pending deck is handed out exactly once, and a deck whose dispatch fails returns to `pending` and is re-admitted rather than lost or double-admitted (FR-042, US4-AS4/AS5)
+- [X] T044 [US4] Confirm by inspection that `src/dispatcher.py`, `src/db.py::wfq_claim`/`count_inflight`, and `VIDEO_STATUSES`/`INFLIGHT_STATUSES` in `src/config.py` are **unmodified** by this feature, and that deck ingest introduces no status value outside the existing vocabulary (FR-007/FR-041, R-016)
+- [X] T045 [US4] Run the fair-scheduling scenario from [quickstart.md](./quickstart.md) §4 and record the `[dispatch] admitted …` lines showing tenant B's video admitted within the first 2 rounds and in-flight never exceeding the ceiling with decks counted (FR-040/FR-041, SC-013)
+- [X] T046 [US4] Verify atomic claiming and dispatch-failure recovery: with two schedulers running, each pending deck is handed out exactly once, and a deck whose dispatch fails returns to `pending` and is re-admitted rather than lost or double-admitted (FR-042, US4-AS4/AS5)
 
 **Checkpoint**: All four user stories verified.
 
