@@ -172,3 +172,48 @@ def derive_title(path: Path, source_ref: str) -> str:
     from . import paper as paper_mod
 
     return paper_mod.derive_title(path, source_ref)
+
+
+def caption_slides(slides: list[Slide], pages: list[str], user_id: str) -> dict[int, str]:
+    """Best-effort captions for sparse-text slides.
+
+    Selects slides whose extracted text (stripped) is shorter than
+    SPARSE_TEXT_CHARS, captions the sparsest first, and stops after
+    MAX_CAPTIONS_PER_DECK. Returns {slide_number: caption_text}.
+
+    Unconditionally best-effort (D-005/FR-023), mirroring the transcript
+    branch's precedent: no model configured, a provider error, a rate limit,
+    or any other exception just returns whatever captions were produced so
+    far — never propagates and never fails the deck.
+    """
+    from ..rag.search import resolve_llm
+    from .. import llm as llm_mod
+
+    cfg, _source = resolve_llm(user_id)
+    if cfg is None:
+        return {}
+
+    def slide_text(s: Slide) -> str:
+        return pages[s.number - 1].strip() if s.number - 1 < len(pages) else ""
+
+    sparse = sorted(
+        (s for s in slides if len(slide_text(s)) < SPARSE_TEXT_CHARS),
+        key=lambda s: len(slide_text(s)),
+    )[:MAX_CAPTIONS_PER_DECK]
+
+    captions: dict[int, str] = {}
+    for s in sparse:
+        try:
+            caption = llm_mod.answer(
+                "Describe what is shown on this slide in one or two sentences, "
+                "focusing on any diagram, chart, image, or visual content.",
+                [{"image": s.jpeg, "transcript": None, "timestamp": "00:00"}],
+                cfg,
+            )
+        except Exception as exc:
+            print(f"[deck] captioning stopped ({type(exc).__name__}: {exc}) — "
+                 f"{len(captions)} caption(s) kept")
+            break
+        if caption:
+            captions[s.number] = caption
+    return captions
