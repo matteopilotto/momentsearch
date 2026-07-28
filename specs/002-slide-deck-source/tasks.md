@@ -41,8 +41,8 @@ Single Python package at the repo root: `src/` (API, worker, ingest, rag), `ui/i
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T007 Create `src/ingest/deck.py` with its module docstring and the five fixed constants — `RENDER_LONG_EDGE_PX = 1024`, `JPEG_QUALITY = 80`, `SPARSE_TEXT_CHARS = 120`, `MAX_CAPTIONS_PER_DECK = 20`, `CAPTION_PREFIX = "Slide image description (generated): "` — as module constants, **not** config knobs (R-006/R-007/R-008, FR-011/FR-024, D-012)
-- [ ] T008 In `src/ingest/deck.py`, keep every heavy import (`pypdfium2`, PIL, `subprocess`) **inside functions** so the API process never loads them, matching the lazy-import discipline `src/embeddings.py` uses for torch (Principle V, plan Constitution Check)
+- [X] T007 Create `src/ingest/deck.py` with its module docstring and the five fixed constants — `RENDER_LONG_EDGE_PX = 1024`, `JPEG_QUALITY = 80`, `SPARSE_TEXT_CHARS = 120`, `MAX_CAPTIONS_PER_DECK = 20`, `CAPTION_PREFIX = "Slide image description (generated): "` — as module constants, **not** config knobs (R-006/R-007/R-008, FR-011/FR-024, D-012)
+- [X] T008 In `src/ingest/deck.py`, keep every heavy import (`pypdfium2`, PIL, `subprocess`) **inside functions** so the API process never loads them, matching the lazy-import discipline `src/embeddings.py` uses for torch (Principle V, plan Constitution Check)
 
 **Checkpoint**: The deck module exists with its constants; ingest and retrieval work can proceed in parallel.
 
