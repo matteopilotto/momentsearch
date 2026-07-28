@@ -68,7 +68,7 @@ def presign(req: PresignRequest, uid: str = Depends(user_id)):
     if req.size > MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"File exceeds the {MAX_UPLOAD_MB}MB limit.")
     if not any(req.content_type.startswith(t) for t in ALLOWED_UPLOAD_TYPES):
-        raise HTTPException(415, "Only video uploads are accepted.")
+        raise HTTPException(415, "Only video and slide deck uploads are accepted.")
     ext = Path(req.filename or "video.mp4").suffix.lower() or ".mp4"
     if not _EXT_RE.match(ext):
         ext = ".mp4"
