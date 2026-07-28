@@ -211,8 +211,8 @@ def t_ingest_paper(video_id: str, user_id: str) -> tuple[int | None, str | None]
 
 @task(name="ingest-deck", retries=1, retry_delay_seconds=30)
 def t_ingest_deck(video_id: str, user_id: str) -> tuple[int | None, str | None]:
-    """Fetch -> normalize (PPTX->PDF) -> parse -> render -> embed -> index a
-    slide deck: this REPLACES fetch->sample->embed->transcript for
+    """Fetch -> normalize (PPTX->PDF) -> parse -> render -> caption -> embed ->
+    index a slide deck: this REPLACES fetch->sample->embed->transcript for
     kind="deck" rows (the flow branches before ever reaching those tasks).
     Every scratch file (original bytes, normalized PDF) is unlinked below
     regardless of outcome; only the rendered slide images and vector points
@@ -283,12 +283,21 @@ def t_ingest_deck(video_id: str, user_id: str) -> tuple[int | None, str | None]:
                 )
                 db.set_progress(video_id, min(1.0, (start + len(batch)) / len(slides)))
 
-            if chunks:
-                vecs = embed_docs([c["text"] for c in chunks])
+            # Best-effort captions for sparse-text slides — never fails the
+            # deck, and empty (zero captions) whenever no model is configured
+            # (D-005/FR-023, Principle III).
+            captions = deck_mod.caption_slides(slides, pages, user_id)
+            if captions:
+                print(f"[deck] {video_id}: captioned {len(captions)} sparse slide(s)")
+            text_points = [{"slide": c["page"], "text": c["text"]} for c in chunks]
+            text_points += [{"slide": slide_num, "text": f"{deck_mod.CAPTION_PREFIX}{caption}"}
+                            for slide_num, caption in captions.items()]
+            if text_points:
+                vecs = embed_docs([p["text"] for p in text_points])
                 vector_store.upsert_chunks(user_id, video_id, vecs, payloads=[
                     {"user_id": user_id, "video_id": video_id, "modality": "text",
-                     "kind": "deck", "slide": c["page"], "text": c["text"],
-                     "embed_version": TEXT_EMBED_VERSION} for c in chunks])
+                     "kind": "deck", "slide": p["slide"], "text": p["text"],
+                     "embed_version": TEXT_EMBED_VERSION} for p in text_points])
 
             db.set_status(video_id, "indexed", title=derived_title, frame_count=len(slides),
                           embed_version=EMBED_VERSION, progress=1.0)
