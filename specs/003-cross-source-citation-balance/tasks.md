@@ -1,0 +1,239 @@
+# Tasks: Cross-Source Citation Balance
+
+**Input**: Design documents from `/specs/003-cross-source-citation-balance/`
+
+**Prerequisites**: [plan.md](./plan.md), [spec.md](./spec.md), [research.md](./research.md),
+[data-model.md](./data-model.md), [contracts/](./contracts/), [quickstart.md](./quickstart.md)
+
+**Tests**: This repository has **no test suite and no linter** (constitution → Quality Gates), and
+the spec requests none. No test tasks are generated. Verification is the constitution's bar —
+app boots + `python -m py_compile src/**/*.py` + an **actual run** of the committed evaluation
+runner with the observed result recorded (FR-025 explicitly forbids introducing a test framework
+or a CI job).
+
+**Organization**: Tasks are grouped by user story. Note that US1 and US2 are both P1 and land in
+the *same* function (`_rebalance`); they are split by the guarantee each delivers so each is
+independently verifiable. US3 is P1 and is delivered by the **absence** of a mechanism, so its
+phase is verification-only by design — that is not a gap, it is what FR-006/FR-007 require.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies)
+- **[Story]**: Which user story this task belongs to (US1, US2, US3, US4)
+- Include exact file paths in descriptions
+
+## Path Conventions
+
+Single Python package at the repository root: `src/`, with runnable scripts in `examples/`.
+Paths below are repository-relative, per [plan.md](./plan.md) → Project Structure.
+
+---
+
+## ⚠️ Ordering constraint that overrides everything else
+
+**T005 (the pre-change baseline) MUST be captured before any task that edits `src/`** — that is,
+before T006. SC-003 and SC-004 are before/after comparisons; without a baseline captured on `main`
+they are unfalsifiable and the feature cannot be verified at all
+([quickstart.md](./quickstart.md) Scenario 0).
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Get a running index to measure against. No project scaffolding is needed — this is a
+read-path change inside an existing package, with **zero new dependencies**.
+
+- [X] T001 Bring up the local stack per [quickstart.md](./quickstart.md) → Prerequisites: `cp .env.example .env` (set `DATABASE_URL`, `QDRANT_URL`), `pip install -r requirements.txt`, and start Qdrant (`docker run -p 6333:6333 qdrant/qdrant`). Do **not** add any entry to `.env.example` or `src/config.py` — this feature introduces no knob (D-005).
+  - `.env` already existed with `DATABASE_URL`, `QDRANT_URL` (hosted Qdrant Cloud cluster — no local `docker run` needed), and `PREFECT_API_KEY` set. Installed `requirements.txt` into `.venv`. Verified connectivity: Postgres `SELECT 1` OK; Qdrant `get_collections()` OK, returning existing `moments` / `moments_text` collections. `python -m py_compile src/**/*.py` passes. API (`uvicorn src.app:app --port 8000`) and worker (`python -m src.worker`) both boot and are running locally.
+- [X] T002 Build the mixed evaluation corpus described in [quickstart.md](./quickstart.md) → Prerequisites: register one conference talk (`kind: video`), the paper it is based on (`kind: paper`), the deck presented alongside it (`kind: deck`), plus two unrelated items, via `POST /api/videos`. Record each item's manifest id — T003 needs them for `corpus[].id` and `questions[].scope`.
+  - Reused the already-indexed video `yt_eMlx5fFNoYc` ("Attention in transformers, step-by-step | Deep Learning Chapter 6") and registered its paper `pp_f411f3e241` ("Attention Is All You Need", `https://arxiv.org/pdf/1706.03762`) as the matched video+paper pair. No pre-existing deck covered the same content, so per user decision generated a small synthetic 6-slide PDF ("Attention Mechanism — Slide Deck": Q/K/V, scaled dot-product attention, multi-head attention, why attention replaced recurrence, positional encoding) and registered it as `up_aac57dc4a2` (`kind: deck`) via presign→PUT→register against local storage. Two already-indexed, topically unrelated items stand in for the "two unrelated items": paper `pp_70802a06da` ("Generative Adversarial Nets") and deck `up_c57d006535` ("Vibe Hackathon Kickoff - Paris"). All five items are `status: indexed`.
+  - Manifest ids for T003: `corpus = [{id: yt_eMlx5fFNoYc, kind: video}, {id: pp_f411f3e241, kind: paper}, {id: up_aac57dc4a2, kind: deck}, {id: pp_70802a06da, kind: paper}, {id: up_c57d006535, kind: deck}]`.
+  - One retry was needed: the deck's first ingest attempt hung indefinitely (stuck subprocess, 0% CPU, after an unrelated websocket keepalive/connection-closed blip in the worker log); killed the stuck worker process, restarted the worker, and called `POST /api/videos/up_aac57dc4a2/retry`, which completed cleanly in ~30s.
+
+**Checkpoint**: An index exists holding all three source kinds for one tenant.
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: The measurement instrument and the pre-change baseline, plus the one pure refactor
+both P1 stories depend on. **No user story work can begin until this phase is complete.**
+
+- [ ] T003 [P] Create `examples/eval_questions.json` with the schema in [data-model.md](./data-model.md) §6: a `corpus` list (`{id, kind, url, title}` for the T002 items) and a `questions` list of `{q, kinds, scope?, note?}`. Coverage required by FR-024 — the file MUST contain at least one multi-kind-labelled question, one question on the mixed corpus labelled with exactly one kind, one `scope`d question restricted to the talk alone (the single-kind-corpus regression, FR-022), and one `"kinds": []` question no source answers.
+- [ ] T004 [P] Create `examples/eval_citation_balance.py` per [contracts/eval-runner.md](./contracts/eval-runner.md): CLI `[--questions PATH] [--ingest] [--top-k N] [--user USER_ID]` via stdlib `argparse`/`json` only. It MUST call `src.rag.search.retrieve()` and **never** `ask()` or `llm.answer()` (E1), compute metrics from the returned citation list only (E2), print the exact per-question and tally format from the contract, and report `would_abstain` by mirroring Gate 1's two comparisons on the `best_visual` / `best_text` values `retrieve()` already returns (E5) — with a docstring stating it *mirrors, never replaces*, the gate. `--ingest` registers the `corpus` in-process as `examples/quickstart.py` does. Metric definitions: [data-model.md](./data-model.md) §7.
+- [ ] T005 Capture the pre-change baseline (quickstart Scenario 0) — `git switch main`, run `python examples/eval_citation_balance.py > /tmp/baseline.txt` with `examples/` from this branch checked out onto `main` (the runner only *reads* the read path), then switch back. **BLOCKS T006 and every later `src/` edit.** Paste the tally lines into the implementation notes; they are the reference for T016 and T017.
+- [ ] T006 Extract the existing agreement predicate into a kind-neutral helper `_agrees(w: dict) -> bool` in `src/rag/search.py` (currently inline at `src/rag/search.py:101`), returning `w.get("locator") is None and {"frame", "text"} <= w["modalities"]`, and call it from the same site in `_fuse()`. Replace the comment naming videos (`src/rag/search.py:96-98`) with the window-structure restatement from [research.md R-002](./research.md): a window keyed by a *locator* is one artifact observed twice; a window keyed by *time* is a frame and a spoken passage independently coinciding. **This is an extraction, not an edit** — the boosted set must be identical by construction (FR-002, contract B7).
+- [ ] T007 Record the flag in `_fuse()`'s scoring loop in `src/rag/search.py`: set `w["boosted"] = _agrees(w)` and apply `w["rrf"] *= CROSS_MODAL_BOOST` from that same value. Per [data-model.md](./data-model.md) §1, `boosted` is internal and must never reach a citation. (Depends on T006.)
+
+**Checkpoint**: Baseline recorded; the agreement rule is named, kind-neutral, and behaviourally
+unchanged. Ranking work can begin.
+
+---
+
+## Phase 3: User Story 1 - A mixed corpus answers from more than one kind (Priority: P1) 🎯 MVP
+
+**Goal**: On a corpus holding a video, a paper and a deck that all answer one question, the
+citation list reaches the answering model containing more than one source kind, each citation
+carrying its own kind-appropriate locator.
+
+**Independent Test**: Run `python examples/eval_citation_balance.py` against the T002 corpus.
+For multi-kind-labelled questions, ≥80% of citation lists contain more than one kind and kind
+recall is ≥0.80; spot-check in the UI that the paper deeplinks to `#page=N`, the deck shows a slide
+thumbnail, and the video seeks to its timestamp.
+
+### Implementation for User Story 1
+
+- [ ] T008 [US1] Add `_kind_ceilings(windows: list[dict]) -> dict` to `src/rag/search.py`, computing per kind — grouped on `w["kind"]` used **opaquely, never compared to a literal** (D-006) — the observed branch union `set().union(*(w["modalities"]))`, `any(w["boosted"])`, and `ceiling = len(branches) / RRF_K * (CROSS_MODAL_BOOST if boost else 1.0)`. Per [data-model.md](./data-model.md) §2 no zero-division guard is written: a kind only has an entry if it has ≥1 window and every window carries ≥1 modality (Principle I).
+- [ ] T009 [US1] Add `_rebalance(windows: list[dict]) -> list[dict]` to `src/rag/search.py`, placed after `_fuse()` and before `_cap_per_document()`: set `w["adj"] = w["rrf"] / ceilings[w["kind"]]` for every window, then return a **stable** `sorted(windows, key=lambda w: -w["adj"])`. Do **not** mutate `w["rrf"]` — the citation `score` must keep reporting the unadjusted fused value (FR-021, contract A1, research R-003). (Depends on T008.)
+- [ ] T010 [US1] Remove the final `windows.sort(key=lambda w: w["rrf"], reverse=True)` from `_fuse()` at `src/rag/search.py:103` — that ordering responsibility now lives in `_rebalance()` (research R-007). Leave the window-keying and best-hit-per-modality logic above it untouched.
+- [ ] T011 [US1] Wire the ranker into the read path at `src/rag/search.py:190`: `windows = _cap_per_document(_rebalance(_fuse(vhits, thits)))[:k]`. The cap MUST run **after** rebalancing (or it evicts a paper's pages on the pre-balance order) and the `[:k]` trim MUST stay last (so capped slots fall to the next-best evidence of any kind, US3-AC3). Do not touch `_cap_per_document`, `MAX_CITATIONS_PER_DOCUMENT`, or the `best_visual`/`best_text` computation above it.
+- [ ] T012 [US1] Run quickstart Scenario 1 — `python examples/eval_citation_balance.py` — and record the observed tally. Verify the multi-kind rate is ≥80% and kind recall ≥0.80 (SC-001), and that every citation carries its own locator (`@ MM:SS` / `page N` / `slide N`). Report the actual numbers; do not assert them.
+
+**Checkpoint**: US1 is functional and independently verifiable — a mixed corpus now returns
+multi-kind citations.
+
+---
+
+## Phase 4: User Story 2 - Ranking reflects relevance, not branch coverage (Priority: P1)
+
+**Goal**: A strong paper page outranks a weak video moment; identical content indexed three ways
+lands at adjacent ranks; the ordering is byte-deterministic across runs.
+
+**Independent Test**: Ask a question with a strong paper match and a weak video match, and its
+mirror; verify the stronger evidence outranks the weaker in each case regardless of kind. Then run
+the eval runner twice and `diff` the two outputs — they must be identical.
+
+### Implementation for User Story 2
+
+- [ ] T013 [US2] Add the cross-kind tie-break to `_rebalance()` in `src/rag/search.py` per [research.md R-004](./research.md) / [data-model.md](./data-model.md) §4: within each run of windows sharing an identical `adj` that contains **more than one kind**, order the kind-groups by `min((w["video_id"], w["locator"] if w["locator"] is not None else w["t"]))` over each group's members, concatenating each group internally unchanged. It MUST be applied inside exact-tie runs, not folded into the sort key — a single composite key would reorder same-kind ties (FR-003/FR-004), and "identity across kinds, insertion order within a kind" is not a total order in general. ~8 lines. (Depends on T009.)
+- [ ] T014 [US2] Run quickstart Scenario 2 and record the result: on the question whose content appears in all three items, all three kinds appear at ranks no more than two positions apart (SC-002, US2-AC2). Then run `python examples/eval_citation_balance.py` twice and `diff` the outputs — the diff MUST be empty (contract B6, FR-004).
+- [ ] T015 [US2] Verify coverage neutrality (contract B3, FR-001, US2-AC3) from the runner's per-citation lines: a window at rank 0 on every branch its kind reaches lands at the same adjusted position regardless of kind, and the strong-paper / weak-video question ranks the paper above the video (US2-AC1). Cross-check against the worked example table in [research.md R-001](./research.md).
+
+**Checkpoint**: Scores are comparable across kinds and the ordering is deterministic.
+
+---
+
+## Phase 5: User Story 3 - No forced diversity, no padding (Priority: P1)
+
+**Goal**: A single-kind corpus behaves exactly as before the change; nothing irrelevant is promoted
+merely to make the citation list span more kinds.
+
+**Independent Test**: `diff` the `scope`d (single-kind) lines of the baseline against the same lines
+after the change — empty diff. Separately, confirm the false-positive rate on single-kind-labelled
+questions has not increased versus baseline.
+
+> **This phase deliberately contains no implementation tasks.** FR-006/FR-007/FR-008 are satisfied
+> by the *absence* of a reserved-slot mechanism, which the divisor-only design in T008–T009
+> already guarantees: the ceiling depends solely on which branches a kind reached, never on how
+> good its candidates are, so it is arithmetically incapable of padding. Writing code here would
+> violate the story. The tasks below are the evidence that the guarantee holds.
+
+- [ ] T016 [US3] Run quickstart Scenario 3 — `python examples/eval_citation_balance.py | grep 'scope=' > /tmp/after-scoped.txt`, `grep 'scope=' /tmp/baseline.txt > /tmp/before-scoped.txt`, `diff /tmp/before-scoped.txt /tmp/after-scoped.txt`. The diff MUST be **empty**: same citations, same order, same `score` values (FR-003/FR-007, SC-003, contracts B1/B2). Record that `diff` exited 0 in the implementation notes — this is the strongest single piece of evidence for the feature.
+- [ ] T017 [US3] Run quickstart Scenario 4 — compare the `false positives` tally line against `/tmp/baseline.txt`. The after-value MUST be ≤ the before-value (SC-004, FR-006). **If it increased**, the accepted cost recorded in [research.md R-001](./research.md) has materialized: do **not** soften the rule silently — report the measured numbers and take the recorded alternative (ceiling without the multiplier factor) back to the spec as a spec question, per [plan.md](./plan.md) → Risk and fallback.
+- [ ] T018 [US3] Run quickstart Scenario 5 — confirm the `"kinds": []` question reports `would-abstain=yes` in the runner, and that `POST /api/ask` for it returns `abstained: true` with `llm_used: false` (SC-005, FR-017, contract B9). Zero answering-model calls.
+- [ ] T019 [US3] Confirm by inspection of the final diff of `src/rag/search.py` that nothing lowered the relevance bar or reserved a position (contracts B4/B5/B8): `_cap_per_document` and `MAX_CITATIONS_PER_DOCUMENT` are unmodified and still keyed on `locator is not None`, `CONFIDENCE_THRESHOLD` / `TEXT_CONFIDENCE_THRESHOLD` and the gate's trigger condition are unmodified, `adj` is never compared against a threshold, and `src/config.py` and `.env.example` are **not in the change set** (D-005).
+
+**Checkpoint**: All three P1 stories verified. The retrieval fix is complete and independently
+valuable even if Phase 6 is never done.
+
+---
+
+## Phase 6: User Story 4 - Mixed evidence reads as one grounded argument (Priority: P2)
+
+**Goal**: The answering model treats cross-kind evidence for the same claim as corroboration cited
+together, and no user-facing text in the answer path calls the corpus "your videos".
+
+**Independent Test**: Ask a mixed-corpus question with a model configured and read the prose —
+corroborating evidence from different kinds is cited together on one claim. Separately, inspect the
+abstain message and the no-model fallback for kind-neutral wording.
+
+### Implementation for User Story 4
+
+- [ ] T020 [P] [US4] Reword the two model-facing strings in `src/llm.py` (research R-006): `SYSTEM` at `src/llm.py:36-65` — "a question about a video" → the user's **sources** (spoken content, printed pages, slides), "video FRAME" → the moment's image, "couldn't find it in the video" → in your sources; and extend rule 3 so corroboration **across source kinds** on the same claim is explicitly a reason to cite together in one paragraph while genuinely different points stay in separate paragraphs (FR-010/FR-011, contracts C1/C2). Also `_intro` at `src/llm.py:95-103` — "Each has a timestamp and a video frame" → each carries its own anchor (a timestamp, a page, or a slide) and may include an image and/or a text excerpt (FR-010). String literals only; no control flow moves.
+- [ ] T021 [P] [US4] Reword the two user-facing strings in `src/rag/search.py`: `ABSTAIN` at `src/rag/search.py:22` — "in your videos" → "in your sources", kept as one honest sentence that invents nothing (FR-012, contract C4); and the no-citations message at `src/rag/search.py:346` — "Try ingesting a video first." → kind-neutral wording naming sources (SC-009). Do not change either message's control flow or the `abstained` / `llm_used` flags they set.
+- [ ] T022 [US4] Verify by inspection — and record in the implementation notes — that the three sites [research.md R-006](./research.md) marks as already compliant remain **unmodified**: `_label()` at `src/llm.py:148-164` already emits `page N of "…"` / `slide N of "…"` / `@ MM:SS` per kind and never a timestamp for a document (FR-013, contract C3); `_where()` / `_fallback_answer()` at `src/rag/search.py:271-293` already name each match by its own locator in kind-neutral prose (FR-014, contract C5); `_validate_citations()` at `src/rag/search.py:299` already bounds `[n]` regardless of kind (FR-015, contract C6).
+- [ ] T023 [US4] Run quickstart Scenario 8 with a model configured: ask a mixed-kind question through `POST /api/ask` and confirm citations from different kinds supporting the same claim appear together (e.g. `[1, 3]`) rather than split by kind, in ≥80% of the labelled multi-kind questions (SC-008). Then `grep -rn "video" src/llm.py src/rag/search.py` over the four reworded sites and confirm none names videos as the thing searched (SC-009). Record the observed prose.
+
+**Checkpoint**: Mixed evidence reads as one argument and the answer path is kind-neutral.
+
+---
+
+## Phase 7: Polish & Cross-Cutting Concerns
+
+- [ ] T024 [P] Update the read-path fusion description in `README.md` with one bullet noting that fused scores are rebalanced across source kinds before the per-document cap and the trim. One bullet — leaving it stale would make it wrong about ordering.
+- [ ] T025 [P] Update the read-path section of `ARCHITECTURE.md` with the same one-bullet ordering step (`_fuse` → `_rebalance` → `_cap_per_document` → `[:k]`).
+- [ ] T026 [P] Update the "Read path" bullet list in `CLAUDE.md` to name the rebalance step between fusion and Gate 1, keeping the existing note that Gate 1 uses raw cosines and never the RRF (or adjusted) score.
+- [ ] T027 Run quickstart Scenario 7 with no key at all — `LLM_API_KEY= LLM_MODEL= python examples/quickstart.py --skip-ingest --ask "how is attention computed"` — and confirm ranked results still return, each named by its own locator, with the retrieval-only note (SC-007, FR-016, Principle III, contracts B10/C5).
+- [ ] T028 Run quickstart Scenario 6 — re-run the runner **without** `--ingest` against the index built for T005 and confirm the improvement appears with zero re-ingest: `SELECT status, updated_at FROM ms_videos` shows no row touched since the baseline, and Qdrant point counts are unchanged (SC-006, FR-020, contract B12).
+- [ ] T029 Run quickstart Scenario 9 — three timed `POST /api/ask` calls, median compared against the same three on `main`; confirm no measurable increase (SC-010).
+- [ ] T030 Run the constitution quality gate: `python -m py_compile src/**/*.py` passes and `uvicorn src.app:app --port 8000` boots.
+- [ ] T031 Record every observed result (T012, T014, T016, T017, T018, T023, T027, T028, T029) in the implementation notes / PR description. Per the constitution's Quality Gates the runs must be **performed and reported**, not asserted. Do not add a `Co-Authored-By` or "generated with" trailer to any commit or PR body.
+- [ ] T032 Final diff review against [plan.md](./plan.md) → Project Structure: the change set is exactly `src/rag/search.py`, `src/llm.py`, `examples/eval_citation_balance.py` (new), `examples/eval_questions.json` (new), `README.md`, `ARCHITECTURE.md`, `CLAUDE.md`. Confirm `src/config.py`, `.env.example`, `ui/index.html`, `src/rag/vector_store.py`, `src/db.py`, `src/storage.py` and the whole `src/ingest/` package are **absent from the diff** (D-001, D-002, D-005, Principle II).
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: No dependencies — start immediately.
+- **Foundational (Phase 2)**: Depends on Setup. **BLOCKS all user stories.** Within it, T005 blocks T006/T007 on wall-clock ordering (baseline before code).
+- **US1 (Phase 3)**: Depends on Phase 2. Delivers the ranker.
+- **US2 (Phase 4)**: Depends on Phase 3 — T013 extends the `_rebalance()` T009 creates. This is a genuine code dependency, not an organizational one, because both P1 stories are served by one function.
+- **US3 (Phase 5)**: Depends on Phase 3 (needs the ranker to exist to prove it does not pad) and on T005 (needs the baseline to diff against). Independent of Phase 4 and Phase 6.
+- **US4 (Phase 6)**: Depends only on Phase 2 for context — **no dependency on Phases 3–5**. It is four string literals and can be done in parallel with the ranking work by a second person.
+- **Polish (Phase 7)**: T024–T026 after the code lands; T027–T032 last.
+
+### User Story Dependencies
+
+- **US1 (P1)**: The ranker. No dependency on other stories.
+- **US2 (P1)**: Depends on US1's `_rebalance()`. Its guarantees (determinism, adjacency) are only meaningful once adjusted scores exist.
+- **US3 (P1)**: Verification-only; depends on US1 having landed and on the T005 baseline.
+- **US4 (P2)**: Fully independent — wording only, in different files.
+
+### Parallel Opportunities
+
+- **T003 ‖ T004** — the question file and the runner are different files (the runner reads the schema, not the data).
+- **T020 ‖ T021** — `src/llm.py` and `src/rag/search.py` are different files.
+- **T024 ‖ T025 ‖ T026** — three different documentation files.
+- **Phase 6 ‖ Phases 3–5** — the wording work touches no line the ranker touches, so a second developer can run US4 start-to-finish while US1–US3 proceed.
+- **Not parallelizable**: T006 → T007 → T008 → T009 → T010 → T011 → T013 all edit `src/rag/search.py` and build on each other.
+
+---
+
+## Parallel Example: Phase 2 + Phase 6
+
+```bash
+# Foundational, together:
+Task: "Create examples/eval_questions.json per data-model.md §6"
+Task: "Create examples/eval_citation_balance.py per contracts/eval-runner.md"
+
+# US4 alongside the ranker work, together:
+Task: "Reword SYSTEM and _intro in src/llm.py"
+Task: "Reword ABSTAIN and the no-citations message in src/rag/search.py"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First
+
+1. Phase 1 → Phase 2, **capturing T005's baseline before touching `src/`**.
+2. Phase 3 (US1) → run T012.
+3. **STOP and VALIDATE**: the mixed corpus now returns more than one kind. That alone is the feature's whole point.
+
+### Incremental Delivery
+
+1. Setup + Foundational → the instrument exists and the baseline is recorded.
+2. US1 → multi-kind citations → validate (T012).
+3. US2 → comparable and deterministic ordering → validate (T014, T015).
+4. US3 → prove no regression and no padding → validate (T016–T018). **T017 is the gate that can send the design back to the spec** — do not skip it and do not soften the rule if it fails.
+5. US4 → the prose reads as one grounded argument → validate (T023).
+6. Polish → docs, quality gate, recorded results.
+
+### Commit Discipline
+
+Per the constitution and `CLAUDE.md`: commit progressively, one concern per commit — e.g. the
+runner + question file; the `_agrees` extraction; the ranker; the tie-break; the wording; the docs.
+Never bundle them, and never append a `Co-Authored-By` or "generated with" trailer.
