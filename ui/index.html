@@ -399,7 +399,7 @@ function renderSources(){
     const yid = ytId(c);
     const img = isPaper ? null : (c.thumbnail || (yid ? `https://img.youtube.com/vi/${yid}/hqdefault.jpg` : null));
     const thumb = img
-      ? `<img loading="lazy" src="${esc(img)}" class="w-full h-full object-cover" onerror="this.style.opacity=0">`
+      ? `<img loading="lazy" src="${esc(img)}" class="w-full h-full ${isDeck?"object-contain":"object-cover"}" onerror="this.style.opacity=0">`
       : `<div class="w-full h-full flex items-center justify-center text-muted text-xs p-2 text-center">${isPaper?"paper passage":"transcript moment<br>(no frame)"}</div>`;
     const quote = c.transcript
       ? `<div class="text-[11px] text-muted italic mt-1 line-clamp-2">“${esc(c.transcript)}”</div>` : "";
@@ -428,7 +428,6 @@ function playCitation(n){
   const c=CITES.find(x=>x.n===n); if(!c)return;
   const isPaper = c.kind==="paper";
   const isDeck = c.kind==="deck";
-  const isDoc = isPaper || isDeck;
   const secs=Math.floor((c.ms||0)/1000);
   $("#mTitle").textContent=c.title||c.video_id;
   $("#mMeta").textContent = c.transcript ? `“${c.transcript}”`
@@ -439,7 +438,7 @@ function playCitation(n){
   // has no frame at all — no thumbnail placeholder for it. A deck slide's
   // thumbnail is always present, even for a text-only hit.
   const preview = isPaper ? null : (c.thumbnail || (yid ? `https://img.youtube.com/vi/${yid}/hqdefault.jpg` : null));
-  $("#mFrame").style.display = preview ? "" : "none";
+  $("#mFrame").style.display = (preview && !isDeck) ? "" : "none";
   if(preview) $("#mFrame").src = preview;
   const isFrame = !!c.thumbnail;
   $("#mFrameLabel").textContent = isPaper ? "Paper passage" : isDeck ? "Slide" : (isFrame ? "Matched frame" : "Matched on transcript");
@@ -451,14 +450,32 @@ function playCitation(n){
         ? "This is what CLIP matched your question against — the still it judged closest to what you asked."
         : "This moment matched on what was said (transcript). Shown is the video’s thumbnail — press play to jump to the exact spot.");
   $("#mOut").href=c.deeplink||"#";
-  if(isDoc){
-    // No playback for a paper or a deck slide — open the source at the cited
-    // page/slide instead of a player, and never render a timestamp (SC-005).
-    const label = isPaper ? `Open page ${c.page} of the source PDF ↗` : `Open slide ${c.slide} of the source deck ↗`;
-    box.innerHTML=`<div class="w-full h-full flex items-center justify-center p-6 text-center">
-      <a href="${esc(c.deeplink||c.url||'#')}" target="_blank"
+  const docLink = (label, href) => `<div class="w-full h-full flex items-center justify-center p-6 text-center">
+      <a href="${esc(href)}" target="_blank"
          class="text-coral2 font-semibold hover:text-coral">${label}</a>
     </div>`;
+  if(isPaper){
+    // No playback for a paper — open the source at the cited page instead of
+    // a player, and never render a timestamp (SC-005).
+    box.innerHTML = docLink(`Open page ${c.page} of the source PDF ↗`, c.deeplink||c.url||'#');
+  } else if(isDeck){
+    // No playback for a deck slide either — show the slide image itself
+    // (already fetched for the footer thumb) instead of collapsing to a
+    // text-only link, with the deeplink preserved as the click target.
+    const href = c.deeplink||c.url||'#';
+    const label = `Open slide ${c.slide} of the source deck ↗`;
+    if(c.thumbnail){
+      box.innerHTML=`<a href="${esc(href)}" target="_blank" class="group relative block w-full h-full">
+        <img src="${esc(c.thumbnail)}" class="w-full h-full object-contain">
+        <div class="absolute inset-x-0 bottom-0 p-2 text-center text-xs font-semibold text-white bg-black/60 opacity-0 group-hover:opacity-100 transition">Open slide ${c.slide} in the source deck ↗</div>
+      </a>`;
+      // Rare: render_slides() can skip a slide whose render raised, while the
+      // text branch still indexes its chunks — degrade to the link box
+      // rather than a blank image.
+      box.querySelector("img").onerror = () => { box.innerHTML = docLink(label, href); };
+    } else {
+      box.innerHTML = docLink(label, href);
+    }
   } else if(yid){
     box.innerHTML=`<iframe class="w-full h-full" src="https://www.youtube.com/embed/${yid}?start=${secs}&autoplay=1&rel=0"
       title="moment" frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
