@@ -92,7 +92,7 @@
         <button id="ytBtn" class="bg-ink hover:bg-black text-white text-sm font-semibold rounded-xl px-5">Ingest</button>
       </div>
       <div id="tab-up" class="hidden flex gap-2 flex-wrap items-center">
-        <input id="upFile" type="file" accept="video/*" class="flex-1 min-w-[220px] text-sm">
+        <input id="upFile" type="file" accept="video/*,.pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" class="flex-1 min-w-[220px] text-sm">
         <button id="upBtn" class="bg-ink hover:bg-black text-white text-sm font-semibold rounded-xl px-5 py-2.5">Upload &amp; ingest</button>
       </div>
       <div id="tab-pp" class="hidden flex gap-2 flex-wrap">
@@ -333,16 +333,25 @@ $("#ppBtn").onclick=()=>{ const u=$("#ppUrl").value.trim(); if(!u)return;
   registerIngest({kind:"paper",url:u},[$("#ppBtn")]); };
 $("#upBtn").onclick=async()=>{ const f=$("#upFile").files[0]; if(!f)return;
   const st=$("#ingestStatus"); $("#upBtn").disabled=true;
+  const isDeck = /\.(pdf|pptx)$/i.test(f.name);
+  const contentType = f.type || (isDeck
+    ? (/\.pptx$/i.test(f.name)
+        ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        : "application/pdf")
+    : "video/mp4");
   try{
     st.textContent="Uploading…";
     const pre=await fetch("/api/videos/presign",{method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({filename:f.name,content_type:f.type||"video/mp4",size:f.size})});
+      body:JSON.stringify({filename:f.name,content_type:contentType,size:f.size})});
     if(!pre.ok){ const e=await pre.json().catch(()=>({})); throw new Error(e.detail||pre.statusText); }
     const p=await pre.json();
     const put=await fetch(p.url,{method:"PUT",headers:p.headers,body:f});
     if(!put.ok) throw new Error("upload failed ("+put.status+")");
-    registerIngest({video_id:p.video_id,key:p.key,title:f.name.replace(/\.[^.]+$/,"")},[$("#upBtn")]);
+    const body = isDeck
+      ? {kind:"deck", video_id:p.video_id, key:p.key, title:f.name.replace(/\.[^.]+$/,"")}
+      : {video_id:p.video_id, key:p.key, title:f.name.replace(/\.[^.]+$/,"")};
+    registerIngest(body,[$("#upBtn")]);
     $("#upFile").value="";   // clear so you can pick the next file right away
   }catch(e){ st.textContent="Error: "+e.message; $("#upBtn").disabled=false; }
 };
