@@ -20,8 +20,8 @@ from ..config import (BRANCH_TOP_K, CONFIDENCE_THRESHOLD, CROSS_MODAL_BOOST,
 from . import vector_store
 from .embeddings import embed_query, embed_text
 
-ABSTAIN = ("I couldn't find that in your videos — nothing indexed looks "
-           "related to the question (neither what's on screen nor what's said).")
+ABSTAIN = ("I couldn't find that in your sources — nothing indexed looks "
+           "related to the question (neither what's shown nor what's said).")
 
 # A fixed rule, not a configurable knob (FR-015a/FR-031): a paper's or a
 # deck's own citations are capped so it can't crowd out every other source
@@ -409,7 +409,7 @@ def ask(question: str, user_id: str, *, top_k: int | None = None,
     result: dict[str, Any] = {"question": question, "citations": citations}
 
     if not citations:
-        result.update(answer="No relevant moments were found. Try ingesting a video first.",
+        result.update(answer="No relevant moments were found. Try adding a source first.",
                       llm_used=False, abstained=True)
         return result
 
