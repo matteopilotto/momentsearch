@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from typing import Any
 
 from .. import config, db, llm, storage
@@ -143,7 +144,30 @@ def _rebalance(windows: list[dict]) -> list[dict]:
     ceilings = _kind_ceilings(windows)
     for w in windows:
         w["adj"] = w["rrf"] / ceilings[w["kind"]]
-    return sorted(windows, key=lambda w: -w["adj"])
+    ordered = sorted(windows, key=lambda w: -w["adj"])
+
+    # Cross-kind tie-break: within each run of exactly-tied windows spanning
+    # more than one kind, order the kind-groups by a fixed identity key so
+    # repeated runs are deterministic (FR-004) without disturbing same-kind
+    # ties, which must keep today's order (FR-003). This can't be folded into
+    # the sort key above — "identity across kinds, insertion order within a
+    # kind" is not a total order in general (research R-004) — so it is
+    # applied only inside each tie run, where all members compare equal.
+    def identity(w: dict) -> Any:
+        return (w["video_id"], w["locator"] if w["locator"] is not None else w["t"])
+
+    result: list[dict] = []
+    for _, tie_run in groupby(ordered, key=lambda w: w["adj"]):
+        tie_run = list(tie_run)
+        if len({w["kind"] for w in tie_run}) <= 1:
+            result.extend(tie_run)
+            continue
+        groups: dict[Any, list[dict]] = {}
+        for w in tie_run:
+            groups.setdefault(w["kind"], []).append(w)
+        for kind in sorted(groups, key=lambda k: min(identity(w) for w in groups[k])):
+            result.extend(groups[kind])
+    return result
 
 
 def _cap_per_document(windows: list[dict]) -> list[dict]:
