@@ -1,0 +1,15 @@
+{
+  "_comment": "Backfill corpus for the ingest-vs-search, throughput and resilience runs. Registered under the bench tenant (--bench-user), which bench.py purges before every run so each run re-ingests from scratch instead of dedup-skipping. Papers by URL only: no upload step, no YouTube bot-check flakiness, and the chunk counts are large enough to keep workers busy while search is measured. Add or remove entries to size the backfill to your machine.",
+  "sources": [
+    { "kind": "paper", "url": "https://arxiv.org/pdf/2312.10997", "title": "Retrieval-Augmented Generation for Large Language Models: A Survey" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/1810.04805", "title": "BERT: Pre-training of Deep Bidirectional Transformers" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/1512.03385", "title": "Deep Residual Learning for Image Recognition" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/1412.6980", "title": "Adam: A Method for Stochastic Optimization" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/1409.0473", "title": "Neural Machine Translation by Jointly Learning to Align and Translate" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/2005.14165", "title": "Language Models are Few-Shot Learners" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/2201.11903", "title": "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/2203.02155", "title": "Training Language Models to Follow Instructions with Human Feedback" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/1910.10683", "title": "Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer" },
+    { "kind": "paper", "url": "https://arxiv.org/pdf/2302.13971", "title": "LLaMA: Open and Efficient Foundation Language Models" }
+  ]
+}
