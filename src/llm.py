@@ -146,11 +146,14 @@ def _base_url(cfg: LLMConfig) -> str | None:
 
 
 def _label(i: int, m: dict) -> str:
-    # A paper's page, never a timestamp — so the model never sees a paper as
-    # occurring at a fabricated "@ 00:00" (FR-017). Video moments (m["page"]
-    # is None) produce the existing "@ <timestamp>" string byte-identically.
+    # A paper's page or a deck's slide, never a timestamp — so the model never
+    # sees one as occurring at a fabricated "@ 00:00" (FR-017/FR-036). Video
+    # moments (m["page"]/m["slide"] both None) produce the existing
+    # "@ <timestamp>" string byte-identically.
     if m.get("page") is not None:
         anchor = f'page {m["page"]} of "{m.get("title", "")}"'
+    elif m.get("slide") is not None:
+        anchor = f'slide {m["slide"]} of "{m.get("title", "")}"'
     else:
         anchor = f"@ {m.get('timestamp', '')}"
     line = f"[{i}] {anchor}"

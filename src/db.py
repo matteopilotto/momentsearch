@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS ms_videos (
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE ms_videos ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'video';
+-- stored PDF for a deck (converted PPTX, or the original upload) — NULL when the source URL is itself the PDF
+ALTER TABLE ms_videos ADD COLUMN IF NOT EXISTS pdf_key TEXT;
 CREATE INDEX IF NOT EXISTS ms_videos_user_idx   ON ms_videos (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ms_videos_status_idx ON ms_videos (status);
 CREATE INDEX IF NOT EXISTS ms_videos_hash_idx   ON ms_videos (user_id, source_hash);
@@ -101,7 +103,7 @@ def upsert_pending(video: dict[str, Any]) -> dict:
 def set_status(video_id: str, status: str, *, error: str | None = None,
                title: str | None = None, frame_count: int | None = None,
                source_hash: str | None = None, embed_version: str | None = None,
-               progress: float | None = None) -> None:
+               progress: float | None = None, pdf_key: str | None = None) -> None:
     with pool().connection() as conn:
         conn.execute(
             """
@@ -110,12 +112,13 @@ def set_status(video_id: str, status: str, *, error: str | None = None,
                 frame_count = COALESCE(%s, frame_count),
                 source_hash = COALESCE(%s, source_hash),
                 embed_version = COALESCE(%s, embed_version),
+                pdf_key = COALESCE(%s, pdf_key),
                 progress = %s,
                 updated_at = now()
             WHERE id = %s
             """,
             (status, error, title, frame_count, source_hash, embed_version,
-             progress, video_id),
+             pdf_key, progress, video_id),
         )
 
 

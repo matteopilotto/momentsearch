@@ -54,6 +54,10 @@ def frame_prefix(user_id: str, video_id: str) -> str:
     return f"{FRAME_KEY_PREFIX}{user_id}/{video_id}/"
 
 
+def deck_pdf_key(user_id: str, video_id: str) -> str:
+    return f"{FRAME_KEY_PREFIX}{user_id}/{video_id}/source.pdf"
+
+
 def _s3():
     global _client
     if _client is None:

@@ -68,7 +68,7 @@ def presign(req: PresignRequest, uid: str = Depends(user_id)):
     if req.size > MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"File exceeds the {MAX_UPLOAD_MB}MB limit.")
     if not any(req.content_type.startswith(t) for t in ALLOWED_UPLOAD_TYPES):
-        raise HTTPException(415, "Only video uploads are accepted.")
+        raise HTTPException(415, "Only video and slide deck uploads are accepted.")
     ext = Path(req.filename or "video.mp4").suffix.lower() or ".mp4"
     if not _EXT_RE.match(ext):
         ext = ".mp4"
@@ -108,8 +108,8 @@ async def upload_direct(video_id: str, key: str, request: Request,
 # ── Register (returns 202 instantly; a worker does the heavy lifting) ─────────
 
 class RegisterRequest(BaseModel):
-    kind: str = "video"            # "video" (default) | "paper"
-    url: str | None = None        # YouTube / paper PDF URL
+    kind: str = "video"            # "video" (default) | "paper" | "deck"
+    url: str | None = None        # YouTube / paper PDF / deck PDF|PPTX URL
     video_id: str | None = None   # upload (from /presign)
     key: str | None = None        # upload (from /presign)
     title: str | None = None
@@ -117,7 +117,7 @@ class RegisterRequest(BaseModel):
 
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
 def register(req: RegisterRequest, uid: str = Depends(user_id)):
-    if req.kind not in ("video", "paper"):
+    if req.kind not in ("video", "paper", "deck"):
         raise HTTPException(400, "Unknown kind.")
 
     if req.kind == "paper":
@@ -129,6 +129,30 @@ def register(req: RegisterRequest, uid: str = Depends(user_id)):
         row = db.upsert_pending({"id": paper_id, "user_id": uid, "source": "pdf_url",
                                  "url": req.url, "storage_key": None,
                                  "source_hash": None, "title": req.title, "kind": "paper"})
+    elif req.kind == "deck":
+        if req.url:
+            if not re.match(r"^https?://", req.url, re.IGNORECASE):
+                raise HTTPException(400, "A slide deck requires an http(s) url.")
+            if req.video_id or req.key:
+                raise HTTPException(400, "Provide either url or video_id+key for a deck, not both.")
+            deck_id = f"dk_{uuid.uuid4().hex[:10]}"
+            row = db.upsert_pending({"id": deck_id, "user_id": uid, "source": "pdf_url",
+                                     "url": req.url, "storage_key": None,
+                                     "source_hash": None, "title": req.title, "kind": "deck"})
+        elif req.video_id and req.key:
+            if not req.key.startswith(f"{UPLOAD_KEY_PREFIX}{uid}/{req.video_id}"):
+                raise HTTPException(403, "Key does not belong to this user/upload.")
+            meta = storage.head(req.key)
+            if meta is None:
+                raise HTTPException(404, "Object not found — did the upload finish?")
+            if meta["size"] > MAX_UPLOAD_MB * 1024 * 1024:
+                storage.delete_key(req.key)
+                raise HTTPException(413, f"Object exceeds the {MAX_UPLOAD_MB}MB limit.")
+            row = db.upsert_pending({"id": req.video_id, "user_id": uid, "source": "upload",
+                                     "url": None, "storage_key": req.key,
+                                     "source_hash": None, "title": req.title, "kind": "deck"})
+        else:
+            raise HTTPException(400, "Provide either url or video_id+key for a deck.")
     elif req.url:
         m = _YT_RE.search(req.url)
         if not m:

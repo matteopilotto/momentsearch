@@ -209,10 +209,131 @@ def t_ingest_paper(video_id: str, user_id: str) -> tuple[int | None, str | None]
         path.unlink(missing_ok=True)
 
 
+@task(name="ingest-deck", retries=1, retry_delay_seconds=30)
+def t_ingest_deck(video_id: str, user_id: str) -> tuple[int | None, str | None]:
+    """Fetch -> normalize (PPTX->PDF) -> parse -> render -> caption -> embed ->
+    index a slide deck: this REPLACES fetch->sample->embed->transcript for
+    kind="deck" rows (the flow branches before ever reaching those tasks).
+    Every scratch file (original bytes, normalized PDF) is unlinked below
+    regardless of outcome; only the rendered slide images and vector points
+    are durable.
+
+    Returns (slides_indexed, None) normally, or (None, dup_id) when the
+    fetched content duplicates an already-indexed deck for this user.
+    """
+    from ..config import TEXT_EMBED_VERSION
+    from ..rag.embeddings import embed_docs, embed_jpegs
+    from . import deck as deck_mod
+    from . import paper as paper_mod
+
+    db.set_status(video_id, "fetching")
+    row = db.get_video(video_id)
+    if row is None:
+        raise ValueError(f"no manifest row for {video_id}")
+
+    scratch = fetch_mod.scratch_dir()
+    if row["source"] == "upload":
+        raw_path = fetch_mod.fetch_upload(row["storage_key"], video_id)
+        source_hash = fetch_mod.sha256_file(raw_path)
+    else:
+        raw_path, source_hash = deck_mod.fetch_deck(row["url"], scratch)
+
+    try:
+        db.set_status(video_id, "fetching", source_hash=source_hash)
+        dup = db.find_duplicate(user_id, source_hash, exclude_id=video_id)
+        if dup:
+            db.set_status(video_id, "skipped", error=f"duplicate of {dup['id']}")
+            return None, dup["id"]
+
+        pdf_path = deck_mod.convert_to_pdf(raw_path, scratch)
+        try:
+            pages = paper_mod.parse_pages(pdf_path)
+            # FR-021/D-010: unlike a paper, zero extractable text is NOT a
+            # failure here — an image-only deck must still index, carried by
+            # its slide images.
+            chunks = paper_mod.chunk_pages(pages)
+            derived_title = (None if row["title"] else
+                             deck_mod.derive_title(pdf_path, row["url"] or row["storage_key"]))
+
+            db.set_status(video_id, "sampling", progress=0.0)
+            slides = deck_mod.render_slides(pdf_path)
+            storage.delete_prefix(storage.frame_prefix(user_id, video_id))
+            if pdf_path != raw_path:          # PPTX was converted — the only copy we have
+                pdf_key = storage.deck_pdf_key(user_id, video_id)
+                storage.upload_file(pdf_path, pdf_key, "application/pdf")
+            elif row["source"] == "upload":   # already a PDF in the bucket — reuse it, don't copy
+                pdf_key = row["storage_key"]
+            else:                             # URL-registered PDF — the origin URL is the link
+                pdf_key = None
+            if pdf_key:
+                db.set_status(video_id, "sampling", pdf_key=pdf_key, progress=0.0)
+            for i, s in enumerate(slides, start=1):
+                storage.put_bytes(storage.frame_key(user_id, video_id, s.number),
+                                  s.jpeg, "image/jpeg")
+                if i % 25 == 0:
+                    db.set_progress(video_id, i / len(slides))
+            db.set_progress(video_id, 1.0)
+
+            db.set_status(video_id, "embedding", progress=0.0)
+            vector_store.ensure_collection()
+            vector_store.ensure_text_collection()
+            vector_store.delete_video(user_id, video_id)  # drop stale points from prior runs
+
+            for start in range(0, len(slides), CLIP_BATCH):
+                batch = slides[start:start + CLIP_BATCH]
+                vectors = embed_jpegs([s.jpeg for s in batch])
+                vector_store.upsert_frames(
+                    user_id, video_id,
+                    ids=[s.number for s in batch],
+                    vectors=vectors,
+                    payloads=[{"user_id": user_id, "video_id": video_id, "modality": "frame",
+                              "kind": "deck", "slide": s.number, "idx": s.number,
+                              "embed_version": EMBED_VERSION} for s in batch],
+                )
+                db.set_progress(video_id, min(1.0, (start + len(batch)) / len(slides)))
+
+            # Best-effort captions for sparse-text slides — never fails the
+            # deck, and empty (zero captions) whenever no model is configured
+            # (D-005/FR-023, Principle III).
+            captions = deck_mod.caption_slides(slides, pages, user_id)
+            if captions:
+                print(f"[deck] {video_id}: captioned {len(captions)} sparse slide(s)")
+            text_points = [{"slide": c["page"], "text": c["text"]} for c in chunks]
+            text_points += [{"slide": slide_num, "text": f"{deck_mod.CAPTION_PREFIX}{caption}"}
+                            for slide_num, caption in captions.items()]
+            if text_points:
+                vecs = embed_docs([p["text"] for p in text_points])
+                vector_store.upsert_chunks(user_id, video_id, vecs, payloads=[
+                    {"user_id": user_id, "video_id": video_id, "modality": "text",
+                     "kind": "deck", "slide": p["slide"], "text": p["text"],
+                     "embed_version": TEXT_EMBED_VERSION} for p in text_points])
+
+            db.set_status(video_id, "indexed", title=derived_title, frame_count=len(slides),
+                          embed_version=EMBED_VERSION, progress=1.0)
+            return len(slides), None
+        finally:
+            if pdf_path != raw_path:
+                pdf_path.unlink(missing_ok=True)
+    finally:
+        raw_path.unlink(missing_ok=True)
+
+
 @flow(name="ms-ingest-video", log_prints=True, timeout_seconds=3600)
 def ingest_video(video_id: str, user_id: str) -> dict:
     attempt = db.bump_attempts(video_id)
     row = db.get_video(video_id)
+    if row is not None and row.get("kind") == "deck":
+        try:
+            n, dup_id = t_ingest_deck(video_id, user_id)
+            if dup_id:
+                print(f"[ingest] {video_id} skipped (duplicate of {dup_id})")
+                return {"video_id": video_id, "skipped": True}
+            print(f"[ingest] {video_id} indexed: {n} slides (attempt {attempt})")
+            return {"video_id": video_id, "slides": n}
+        except Exception as exc:
+            db.set_status(video_id, "failed", error=f"{type(exc).__name__}: {exc}")
+            raise  # Prefect marks the run Failed; full trace in the Cloud UI
+
     if row is not None and row.get("kind") == "paper":
         try:
             n, dup_id = t_ingest_paper(video_id, user_id)

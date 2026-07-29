@@ -49,11 +49,12 @@ run (`python examples/quickstart.py`, or a `/api/ask` against a seeded index).
 
 ## What this is
 
-MomentSearch — multimodal video RAG. Users upload videos, paste YouTube URLs, or register PDF
-research papers by URL; background workers sample keyframes (videos) or parse+chunk pages
-(papers), embed them, and index them per-user in Qdrant. The manifest holds both kinds of source
-item, told apart by a `kind` column (`video` | `paper`). `/api/ask` retrieves the matching moments
-and has a vision LLM write a cited answer (or abstain).
+MomentSearch — multimodal video RAG. Users upload videos, paste YouTube URLs, register PDF
+research papers by URL, or register PDF/PPTX slide decks (by URL or upload); background workers
+sample keyframes (videos), parse+chunk pages (papers), or convert+render+caption slides (decks),
+embed them, and index them per-user in Qdrant. The manifest holds all three kinds of source item,
+told apart by a `kind` column (`video` | `paper` | `deck`). `/api/ask` retrieves the matching
+moments and has a vision LLM write a cited answer (or abstain).
 
 ## Commands
 
@@ -99,6 +100,12 @@ Prefect run → `src/ingest/pipeline.py` flow: fetch → sample → embed-index 
 The dispatcher runs *inside the worker process*, not the API. The API only calls
 `src/jobs.py::run_deployment`. Set `ENABLE_FAIR_DISPATCH=false` for plain FIFO.
 
+A paper (`kind:"paper"`) or a deck (`kind:"deck"`) branches before fetch → sample → embed →
+transcript: `t_ingest_paper` / `t_ingest_deck` in `src/ingest/pipeline.py` replace that pipeline
+entirely. A deck's stages are `fetching` (acquire, hash, PPTX → PDF via LibreOffice), `sampling`
+(render each slide to JPEG via `src/ingest/deck.py`, upload under the item's frame prefix), and
+`embedding` (CLIP-embed the slide images + bge-embed slide text/captions).
+
 ### Read path (`src/rag/search.py`)
 
 `moments_text` carries both transcript chunks (video captions) and paper chunks — a paper hit is
@@ -117,6 +124,7 @@ Both branches **always** run in parallel — there is deliberately no query rout
 - **Multi-tenancy is everywhere.** Every bucket key (`uploads/{user}/`, `frames/{user}/{video}/`), every Postgres row, and every Qdrant point is `user_id`-tagged, and every search/upsert/delete is `user_id`-filtered. One shared Qdrant collection with a tenant payload index, never collection-per-user. Tenant comes from the `X-User-Id` header.
 - **The server picks storage keys, never the client**; register re-verifies the prefix and HEADs the object.
 - **Qdrant point IDs are `uuid5("{video_id}:{frame_idx}")`** — deterministic so re-runs overwrite instead of duplicating. Payloads stay trimmed to filter/display fields; titles/URLs join from Postgres at answer time.
+- **A deck slide's image reuses the video frame key layout**: `frames/{user}/{item}/{slide:06d}.jpg` (`storage.frame_key`), with the 1-based slide number as the index — so a slide's thumbnail is derivable from its slide number alone, with no extra lookup, and delete/retry purge it for free. A deck's normalized PDF lives at `frames/{user}/{item}/source.pdf` (`storage.deck_pdf_key`) under the same prefix, so it's purged by the same sweep; the manifest's `pdf_key` column records which of three storage states a deck is in (converted PDF stored here, original upload reused in place, or NULL for a URL-registered PDF whose origin URL is itself the link).
 - **`embed_version` / `TEXT_EMBED_VERSION` are stamped on every point** so a model upgrade can re-embed in the background.
 - **Text-branch model and dim must match between indexing and querying.** Switching `TEXT_EMBED_PROVIDER` changes the vector dim → the transcript collection must be re-seeded.
 - **The transcript branch is best-effort.** No captions, uploads, or any failure → visual-only; it must never fail the flow. It runs *after* embed-index, whose `delete_video` clears both collections.
