@@ -111,8 +111,39 @@ def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
         w["boosted"] = _agrees(w)
         if w["boosted"]:
             w["rrf"] *= CROSS_MODAL_BOOST
-    windows.sort(key=lambda w: w["rrf"], reverse=True)
     return windows
+
+
+def _kind_ceilings(windows: list[dict]) -> dict:
+    """The best fused score a kind could attain in *this* result set, from
+    which branches its windows actually reached: len(branches)/RRF_K, times
+    the agreement multiplier if any of its windows earned it. Coverage is
+    observed here, not declared, so a kind is used opaquely (never compared to
+    a literal) and a kind with zero windows simply has no entry — no reserved
+    position, no division by zero to guard against."""
+    by_kind: dict[Any, list[dict]] = {}
+    for w in windows:
+        by_kind.setdefault(w["kind"], []).append(w)
+    return {
+        kind: len(set().union(*(w["modalities"] for w in ws))) / RRF_K
+              * (CROSS_MODAL_BOOST if any(w["boosted"] for w in ws) else 1.0)
+        for kind, ws in by_kind.items()
+    }
+
+
+def _rebalance(windows: list[dict]) -> list[dict]:
+    """Order windows by score adjusted for cross-kind ceiling, not raw rrf.
+
+    adj = rrf / ceiling(kind) makes scores comparable across kinds: a kind
+    that could only ever reach one branch is scaled up relative to one that
+    reaches two or three, so ranking reflects relevance instead of which
+    branches a kind's evidence happens to score on (research R-001). rrf
+    itself is never mutated — the citation `score` field must keep reporting
+    the unadjusted fused value (FR-021)."""
+    ceilings = _kind_ceilings(windows)
+    for w in windows:
+        w["adj"] = w["rrf"] / ceilings[w["kind"]]
+    return sorted(windows, key=lambda w: -w["adj"])
 
 
 def _cap_per_document(windows: list[dict]) -> list[dict]:
@@ -198,7 +229,7 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
                                          video_ids=video_ids)
         best_text = thits[0]["score"] if thits else 0.0
 
-    windows = _cap_per_document(_fuse(vhits, thits))[:k]
+    windows = _cap_per_document(_rebalance(_fuse(vhits, thits)))[:k]
     videos = db.videos_by_ids(sorted({w["video_id"] for w in windows}))
     citations = []
     for i, w in enumerate(windows, 1):
