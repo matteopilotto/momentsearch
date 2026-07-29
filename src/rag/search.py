@@ -33,6 +33,19 @@ def _seconds(ms: int) -> str:
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
+def _agrees(w: dict) -> bool:
+    """Whether a window earned the cross-modal agreement multiplier.
+
+    A window keyed by a locator (a page, a slide) is one addressed artifact
+    observed twice — its rendered image and its own text are two views of the
+    same unit, not independent corroboration. A window keyed by time is formed
+    when a frame and a spoken passage independently coincide at an instant,
+    which is genuine agreement. The multiplier rewards the second, not the
+    first — so it is a no-op for papers, which never produce a frame hit.
+    """
+    return w.get("locator") is None and {"frame", "text"} <= w["modalities"]
+
+
 def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
     """Reciprocal-Rank-Fusion of the two branches into time windows.
 
@@ -93,12 +106,10 @@ def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
     for w in windows:
         # Score = best frame + best transcript hit; ×boost when BOTH modalities
         # agree at this instant (two independent signals = strongest evidence).
-        # A document (paper/deck) slot is one artifact observed twice, not
-        # independent corroboration, so the boost applies only to videos
-        # (D-009/FR-032) — a no-op for papers, which never produce a frame hit.
         w["rrf"] = (w["frame"]["rrf"] if w["frame"] else 0.0) + \
                    (w["text"]["rrf"] if w["text"] else 0.0)
-        if w.get("locator") is None and {"frame", "text"} <= w["modalities"]:
+        w["boosted"] = _agrees(w)
+        if w["boosted"]:
             w["rrf"] *= CROSS_MODAL_BOOST
     windows.sort(key=lambda w: w["rrf"], reverse=True)
     return windows
