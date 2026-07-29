@@ -1,0 +1,78 @@
+{
+  "corpus": [
+    {
+      "id": "yt_eMlx5fFNoYc",
+      "kind": "video",
+      "url": "https://youtu.be/eMlx5fFNoYc",
+      "title": "Attention in transformers, step-by-step | Deep Learning Chapter 6"
+    },
+    {
+      "id": "pp_c5a0b8528a",
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1706.03762",
+      "title": "Attention Is All You Need"
+    },
+    {
+      "id": "up_4de9f663a2",
+      "kind": "deck",
+      "url": null,
+      "title": "Attention Mechanism — Slide Deck"
+    },
+    {
+      "id": "pp_70802a06da",
+      "kind": "paper",
+      "url": "https://arxiv.org/pdf/1406.2661",
+      "title": "Generative Adversarial Nets"
+    },
+    {
+      "id": "up_c57d006535",
+      "kind": "deck",
+      "url": null,
+      "title": "Vibe Hackathon Kickoff - Paris"
+    },
+    {
+      "id": "yt_suATPK45sjk",
+      "kind": "video",
+      "url": "youtube.com/watch?v=suATPK45sjk",
+      "title": "How to Become a Great Software Developer — Best Advice from Top-Notch Engineers"
+    }
+  ],
+  "questions": [
+    {
+      "q": "What is the same claim made by the talk, the paper, and the deck about how attention computes a weighted combination of values from queries and keys?",
+      "kinds": ["video", "paper", "deck"],
+      "note": "US2-AC2 / SC-002: identical content indexed three ways should tie at adj=1.0 and land at adjacent ranks. The literal phrase 'the same claim' is what quickstart Scenario 2 greps for."
+    },
+    {
+      "q": "According to the paper, how many attention heads does the base Transformer use and what is its model dimension d_model?",
+      "kinds": ["paper"],
+      "note": "Single-kind-labelled on the mixed corpus: exact architecture hyperparameters are only in the paper, not the talk's high-level explanation or the deck's conceptual bullets."
+    },
+    {
+      "q": "What is a discriminator network's role in a generative adversarial network, and how is it trained adversarially against a generator?",
+      "kinds": ["paper"],
+      "note": "Single-kind-labelled, unrelated item: only the GAN paper (pp_70802a06da) answers this; false-positive probe."
+    },
+    {
+      "q": "What is being kicked off at the Vibe Hackathon in Paris?",
+      "kinds": ["deck"],
+      "note": "Single-kind-labelled, unrelated item: only the hackathon deck (up_c57d006535) answers this; false-positive probe."
+    },
+    {
+      "q": "What advice do top engineers give for becoming a great software developer?",
+      "kinds": ["video"],
+      "note": "Single-kind-labelled, unrelated item: only the career-advice talk (yt_suATPK45sjk) answers this; false-positive probe."
+    },
+    {
+      "q": "In this talk, what are Query, Key, and Value vectors used for?",
+      "kinds": ["video"],
+      "scope": ["yt_eMlx5fFNoYc"],
+      "note": "FR-022/FR-024 regression: scoped to the talk alone, giving a single-kind corpus without a second index. Byte-identical to baseline is the strongest evidence for FR-003/FR-007 (Scenario 3)."
+    },
+    {
+      "q": "What is the boiling point of mercury at sea level?",
+      "kinds": [],
+      "note": "FR-024/SC-005: nothing indexed answers this. Should abstain without any answering-model call."
+    }
+  ]
+}
