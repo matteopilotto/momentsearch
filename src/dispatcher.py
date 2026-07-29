@@ -30,6 +30,13 @@ from . import config, db, jobs
 def dispatch_once() -> int:
     """Admit as many fairly-chosen pending videos as free capacity allows.
     Returns how many were dispatched this tick."""
+    reclaimed = db.reclaim_orphaned()
+    if reclaimed:
+        back = sum(1 for r in reclaimed if r["status"] == "pending")
+        failed = len(reclaimed) - back
+        print(f"[dispatch] reclaimed {len(reclaimed)} orphaned run(s): "
+              f"{back} -> pending, {failed} -> failed (max attempts)")
+
     slots = config.DISPATCH_MAX_INFLIGHT - db.count_inflight()
     if slots <= 0:
         return 0
