@@ -42,6 +42,16 @@ features 001 and 002.
   deck from occupying the whole citation budget stays in force and stays document-only. Balance
   across *kinds* and the cap within *one document* are different concerns and both apply.
 
+## Clarifications
+
+### Session 2026-07-29
+
+- Q: Should cross-kind balance be a guaranteed floor of positions per kind, or purely a scoring adjustment that removes the branch-coverage handicap and then ranks strictly by merit? → A: Pure score normalization — neutralize the branch-coverage advantage so scores are comparable across kinds, then rank strictly by merit, with no reserved or guaranteed positions for any kind.
+- Q: How strict is the "single-kind corpus behaves exactly as today" guarantee? → A: Strict — within-kind ordering is preserved exactly for every kind. The fix is confined to rescaling under-covered kinds upward; the agreement adjustment may be restated in kind-neutral terms but MUST NOT change which windows earn it.
+- Q: How is "the answer spans sources" measured objectively? → A: Compare the set of source kinds in the returned citation list against the per-question label of kinds that genuinely answer it — reporting recall (labelled kinds that appeared) and false-positive rate (unlabelled kinds that appeared). Measured on the citation list, not the answer prose, so verification needs no answering model and re-runs identically.
+- Q: What breaks a tie between windows of different kinds after rebalancing? → A: A fixed identity key (item id, then locator/timestamp) applied only when the tied windows are of different kinds; same-kind ties preserve today's stable ordering exactly.
+- Q: What form does the reproducible evaluation set take? → A: A labelled question file plus a thin runner committed under `examples/`, printing per question the citation-list kinds and the recall/false-positive tally. No test framework and no CI wiring.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - A mixed corpus answers from more than one kind (Priority: P1)
@@ -178,9 +188,10 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
   strict relevance order rather than shrinking every kind's representation to fit.
 - **A kind is present in the corpus but returned no candidates.** No position is held open for it;
   the slate fills with the best available evidence.
-- **Ties after rebalancing.** Two windows of different kinds with identical adjusted scores need a
-  deterministic order, so that repeating the same question against an unchanged index returns the
-  same list.
+- **Ties after rebalancing.** Two windows of different kinds with identical adjusted scores are
+  ordered by a fixed identity key (item id, then locator or timestamp), so that repeating the same
+  question against an unchanged index returns the same list. Two windows of the *same* kind keep
+  the order they have today.
 - **One document matches everywhere.** A single paper matching on many pages still cannot exceed
   the per-document cap, and the balance mechanism MUST NOT be a way around that cap.
 - **A window whose only hit is on the branch that scores its kind weakly.** A deck slide found only
@@ -203,21 +214,30 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
 - **FR-002**: Any agreement adjustment that rewards corroboration between the image branch and the
   text branch MUST be defined by a rule stated in kind-neutral terms and applied consistently to
   every kind that rule admits. A kind MUST NOT be excluded from — or granted — the adjustment by
-  name.
+  name. Restating the rule MUST NOT change which windows earn the adjustment: the set of windows
+  receiving it after the change MUST be identical to the set receiving it today.
 - **FR-003**: Within a single source kind, the relative ordering of evidence MUST be preserved
   exactly as it is today, so that no user sees their existing ranking of one kind's results shuffle
-  as a side effect of cross-kind comparability. *(Scope of this guarantee is subject to Q3 below.)*
+  as a side effect of cross-kind comparability. This guarantee is strict and applies to every kind:
+  comparability MUST be obtained by rescaling an under-covered kind's scores upward relative to
+  other kinds, never by altering how any kind's windows are scored relative to one another.
 - **FR-004**: Ranking MUST be deterministic: the same question against an unchanged index MUST
   return the same citations in the same order, including when adjusted scores tie across kinds.
+  When two tied windows are of different kinds, their order MUST be fixed by a stable identity key
+  (item id, then locator or timestamp) rather than by the order the retrieval branches returned
+  them in. When two tied windows are of the same kind, their existing relative order MUST be left
+  untouched, per FR-003.
 
 #### Cross-kind representation
 
 - **FR-005**: When a question has qualifying evidence in more than one source kind, the citation
   list handed to the answering model MUST be able to contain more than one kind. No kind may be
   structurally incapable of reaching the list.
-- **FR-006**: The system MUST NOT include evidence in the citation list that would not qualify as
-  relevant on its own merits. Cross-kind representation MUST NEVER be achieved by lowering the
-  relevance bar for a kind that is under-represented. *(Mechanism is subject to Q1 below.)*
+- **FR-006**: Cross-kind representation MUST be achieved solely by making scores comparable across
+  kinds and then ranking strictly by adjusted relevance. The system MUST NOT reserve, guarantee, or
+  hold open any citation position for a source kind, and MUST NOT include evidence that would not
+  qualify as relevant on its own merits. Cross-kind representation MUST NEVER be achieved by
+  lowering the relevance bar for a kind that is under-represented.
 - **FR-007**: When only one source kind has qualifying evidence, the citation list MUST contain
   only that kind, and MUST be identical to what the pre-change system returns.
 - **FR-008**: When the citation budget is too small to represent every kind that has qualifying
@@ -266,11 +286,18 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
 
 - **FR-023**: The system MUST be verifiable against a fixed, reproducible evaluation set: a mixed
   corpus plus questions labelled with which source kinds genuinely answer them, so cross-kind
-  representation can be measured rather than eyeballed. *(Metric definition is subject to Q2
-  below.)*
+  representation can be measured rather than eyeballed. The metric MUST be computed from the
+  returned citation list — not from the answer prose — by comparing the set of kinds it contains
+  with the question's label, reporting recall (labelled kinds present in the list) and
+  false-positive rate (unlabelled kinds present in the list). Because it reads only the citation
+  list, the metric MUST be computable with no answering model configured.
 - **FR-024**: The evaluation MUST cover the three regression cases as well as the target case: a
   single-kind corpus, a mixed corpus with a question only one kind answers, and a question no
   source answers.
+- **FR-025**: The evaluation set MUST be committed to the repository as a labelled question file
+  plus a thin runner that prints, per question, the source kinds in the citation list and the
+  recall / false-positive tally. It MUST NOT introduce a test framework, a CI job, or any new
+  configuration.
 
 ### Key Entities
 
@@ -286,7 +313,8 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
   only for ordering and selection; it is not a similarity value, and the confidence gate continues
   to ignore it.
 - **Citation slate**: The ordered, budget-limited set of windows handed to the answering model and
-  returned to the user. Cross-kind balance and the per-document cap both constrain its composition.
+  returned to the user. Its composition follows adjusted-score order, constrained only by the
+  per-document cap — no position is reserved for a kind.
 - **Relevance bar**: The threshold a window must clear on its own merits to be eligible for the
   slate. Balance may reorder or reserve within the eligible set; it may never move this bar.
 
@@ -295,13 +323,15 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
 ### Measurable Outcomes
 
 - **SC-001**: On a labelled evaluation set of questions whose answers are genuinely present in more
-  than one source kind, at least 80% of answers cite more than one kind. Today this is near zero.
+  than one source kind, at least 80% of citation lists contain more than one kind, and recall of
+  labelled kinds is at least 80%. Today this is near zero.
 - **SC-002**: When identical content is indexed as a talk, a paper, and a deck, a question about it
   returns all three within the citation list, at ranks no more than two positions apart.
 - **SC-003**: For a fixed regression question set against a single-kind corpus, 100% of answers
   return citations identical in content and order to the pre-change system.
-- **SC-004**: For questions labelled as answerable by exactly one kind, the proportion of citations
-  belonging to other kinds does not increase relative to the pre-change system — no padding.
+- **SC-004**: For questions labelled as answerable by exactly one kind, the false-positive rate —
+  the proportion of citation lists containing an unlabelled kind — does not increase relative to
+  the pre-change system. No padding.
 - **SC-005**: For questions no indexed source answers, the system abstains 100% of the time with
   zero answering-model calls, exactly as today.
 - **SC-006**: The improvement is observable on an index built before the change, with zero items
@@ -316,31 +346,12 @@ inspect the abstain message and the no-model fallback text for kind-neutral word
 - **SC-010**: Median question-to-answer latency does not increase measurably, since the change
   reorders evidence already retrieved rather than issuing additional retrieval work.
 
-## Outstanding Clarifications
-
-Three decisions materially change the shape of this feature and have no safe default. They are
-raised here rather than assumed.
-
-- **Q1 (FR-006)**: Should cross-kind balance be a guaranteed floor of positions per kind, or purely
-  a scoring adjustment that removes the branch-coverage handicap and then ranks strictly by merit?
-  [NEEDS CLARIFICATION: floor-based reservation vs. pure score normalization vs. normalization plus
-  a conditional single-position reservation that only applies when the reserved candidate clears
-  the relevance bar]
-- **Q2 (FR-023)**: How is "the answer spans sources" measured objectively?
-  [NEEDS CLARIFICATION: metric definition — count of distinct kinds in the citation list, count of
-  distinct kinds actually referenced by the answer prose, or agreement with a per-question label of
-  which kinds *should* have been cited]
-- **Q3 (FR-003)**: How strict is the "single-kind corpus behaves exactly as today" guarantee?
-  [NEEDS CLARIFICATION: strict — within-kind ordering must be bit-for-bit preserved, which
-  restricts the fix to per-kind rescaling and forbids changing the agreement-boost rule itself; or
-  loose — only "no forced diversity" is guaranteed, permitting the agreement rule to be redefined
-  kind-neutrally even though that reorders some video-only results]
-
 ## Assumptions
 
 - The evaluation corpus is a small, hand-built set (one talk, its paper, its deck, plus a few
   unrelated items) rather than a large benchmark. This repository has no test suite, so verification
-  is a reproducible manual run whose observed result is reported, per the project's quality gates.
+  is a reproducible run of the committed runner (FR-025) whose observed result is reported, per the
+  project's quality gates — not an automated gate.
 - "Comparable scores across kinds" means comparable for the purpose of *ordering* the citation
   slate. It does not mean the raw similarity values from the two retrieval branches become
   numerically interchangeable — those remain incomparable and continue to be gated separately.
