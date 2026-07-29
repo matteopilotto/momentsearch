@@ -258,6 +258,15 @@ def t_ingest_deck(video_id: str, user_id: str) -> tuple[int | None, str | None]:
             db.set_status(video_id, "sampling", progress=0.0)
             slides = deck_mod.render_slides(pdf_path)
             storage.delete_prefix(storage.frame_prefix(user_id, video_id))
+            if pdf_path != raw_path:          # PPTX was converted — the only copy we have
+                pdf_key = storage.deck_pdf_key(user_id, video_id)
+                storage.upload_file(pdf_path, pdf_key, "application/pdf")
+            elif row["source"] == "upload":   # already a PDF in the bucket — reuse it, don't copy
+                pdf_key = row["storage_key"]
+            else:                             # URL-registered PDF — the origin URL is the link
+                pdf_key = None
+            if pdf_key:
+                db.set_status(video_id, "sampling", pdf_key=pdf_key, progress=0.0)
             for i, s in enumerate(slides, start=1):
                 storage.put_bytes(storage.frame_key(user_id, video_id, s.number),
                                   s.jpeg, "image/jpeg")
