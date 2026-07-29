@@ -200,9 +200,12 @@ abstain message and the no-model fallback for kind-neutral wording.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T024 [P] Update the read-path fusion description in `README.md` with one bullet noting that fused scores are rebalanced across source kinds before the per-document cap and the trim. One bullet — leaving it stale would make it wrong about ordering.
-- [ ] T025 [P] Update the read-path section of `ARCHITECTURE.md` with the same one-bullet ordering step (`_fuse` → `_rebalance` → `_cap_per_document` → `[:k]`).
-- [ ] T026 [P] Update the "Read path" bullet list in `CLAUDE.md` to name the rebalance step between fusion and Gate 1, keeping the existing note that Gate 1 uses raw cosines and never the RRF (or adjusted) score.
+- [X] T024 [P] Update the read-path fusion description in `README.md` with one bullet noting that fused scores are rebalanced across source kinds before the per-document cap and the trim. One bullet — leaving it stale would make it wrong about ordering.
+  - Added a "rebalance" bullet after "cross-modal boost" in the numbered fusion list. Also fixed a stale quote of the old `ABSTAIN` text ("in your videos") to match T021's wording — left stale it would have contradicted the actual message.
+- [X] T025 [P] Update the read-path section of `ARCHITECTURE.md` with the same one-bullet ordering step (`_fuse` → `_rebalance` → `_cap_per_document` → `[:k]`).
+  - Inserted a new numbered step 3 ("Rebalance") between "Fusion" and "Gate 1 — free abstention", renumbering the following steps (4–7); the Gate 1 bullet now says "never the RRF (or rebalanced) score".
+- [X] T026 [P] Update the "Read path" bullet list in `CLAUDE.md` to name the rebalance step between fusion and Gate 1, keeping the existing note that Gate 1 uses raw cosines and never the RRF (or adjusted) score.
+  - Inserted a new numbered step 3 (`_rebalance()`) between `_fuse()` and Gate 1, renumbering the LLM step to 5; Gate 1's note updated to "never the RRF (or rebalanced) score".
 - [ ] T027 Run quickstart Scenario 7 with no key at all — `LLM_API_KEY= LLM_MODEL= python examples/quickstart.py --skip-ingest --ask "how is attention computed"` — and confirm ranked results still return, each named by its own locator, with the retrieval-only note (SC-007, FR-016, Principle III, contracts B10/C5).
 - [ ] T028 Run quickstart Scenario 6 — re-run the runner **without** `--ingest` against the index built for T005 and confirm the improvement appears with zero re-ingest: `SELECT status, updated_at FROM ms_videos` shows no row touched since the baseline, and Qdrant point counts are unchanged (SC-006, FR-020, contract B12).
 - [ ] T029 Run quickstart Scenario 9 — three timed `POST /api/ask` calls, median compared against the same three on `main`; confirm no measurable increase (SC-010).

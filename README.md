@@ -210,11 +210,16 @@ Poll `GET /api/videos` (or watch the UI chips) until `indexed`.
    - **cross-modal boost** — a moment where **both** a frame and a transcript
      chunk land at the same instant is ×`CROSS_MODAL_BOOST`: two independent
      modalities agreeing is the strongest relevance signal available.
-   The top `TOP_K` fused moments go forward.
+   - **rebalance** (`_rebalance`) — each moment's fused score is then divided by
+     the best score its source *kind* could attain given which branches it
+     reached in this result set, so a paper or a slide deck isn't structurally
+     outranked by a video purely for scoring on more branches; the per-document
+     cap and the `TOP_K` trim still run after this step.
+   The top `TOP_K` moments go forward.
 3. **Gate 1 — confidence** on the *raw per-branch bests* (RRF scores are far too
    small to threshold on): abstain only when **neither** what's on screen
    (`CONFIDENCE_THRESHOLD`) **nor** what's said (`TEXT_CONFIDENCE_THRESHOLD`)
-   clears its bar — "I couldn't find that in your videos", **no LLM call**. Kills
+   clears its bar — "I couldn't find that in your sources", **no LLM call**. Kills
    most hallucination risk for free.
 4. **Generate** — each moment's frame (downscaled to `LLM_IMAGE_MAX_PX`) **and**
    its transcript excerpt go to the vision LLM: answer only from these moments,
