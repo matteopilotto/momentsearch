@@ -450,6 +450,7 @@ function playCitation(n){
         ? "This is what CLIP matched your question against — the still it judged closest to what you asked."
         : "This moment matched on what was said (transcript). Shown is the video’s thumbnail — press play to jump to the exact spot.");
   $("#mOut").href=c.deeplink||"#";
+  $("#mOut").style.display = c.deeplink ? "" : "none";
   const docLink = (label, href) => `<div class="w-full h-full flex items-center justify-center p-6 text-center">
       <a href="${esc(href)}" target="_blank"
          class="text-coral2 font-semibold hover:text-coral">${label}</a>
@@ -461,20 +462,25 @@ function playCitation(n){
   } else if(isDeck){
     // No playback for a deck slide either — show the slide image itself
     // (already fetched for the footer thumb) instead of collapsing to a
-    // text-only link, with the deeplink preserved as the click target.
-    const href = c.deeplink||c.url||'#';
+    // text-only link, with the deeplink preserved as the click target when
+    // one exists (a pre-change deck has none — show the image with no
+    // false affordance rather than a dead link).
+    const href = c.deeplink||c.url;
     const label = `Open slide ${c.slide} of the source deck ↗`;
+    const plainText = `<div class="w-full h-full flex items-center justify-center p-6 text-center text-muted">Slide ${c.slide}</div>`;
     if(c.thumbnail){
-      box.innerHTML=`<a href="${esc(href)}" target="_blank" class="group relative block w-full h-full">
-        <img src="${esc(c.thumbnail)}" class="w-full h-full object-contain">
-        <div class="absolute inset-x-0 bottom-0 p-2 text-center text-xs font-semibold text-white bg-black/60 opacity-0 group-hover:opacity-100 transition">Open slide ${c.slide} in the source deck ↗</div>
-      </a>`;
+      box.innerHTML = href
+        ? `<a href="${esc(href)}" target="_blank" class="group relative block w-full h-full">
+            <img src="${esc(c.thumbnail)}" class="w-full h-full object-contain">
+            <div class="absolute inset-x-0 bottom-0 p-2 text-center text-xs font-semibold text-white bg-black/60 opacity-0 group-hover:opacity-100 transition">Open slide ${c.slide} in the source deck ↗</div>
+          </a>`
+        : `<img src="${esc(c.thumbnail)}" class="w-full h-full object-contain">`;
       // Rare: render_slides() can skip a slide whose render raised, while the
-      // text branch still indexes its chunks — degrade to the link box
+      // text branch still indexes its chunks — degrade to a link/text box
       // rather than a blank image.
-      box.querySelector("img").onerror = () => { box.innerHTML = docLink(label, href); };
+      box.querySelector("img").onerror = () => { box.innerHTML = href ? docLink(label, href) : plainText; };
     } else {
-      box.innerHTML = docLink(label, href);
+      box.innerHTML = href ? docLink(label, href) : plainText;
     }
   } else if(yid){
     box.innerHTML=`<iframe class="w-full h-full" src="https://www.youtube.com/embed/${yid}?start=${secs}&autoplay=1&rel=0"
