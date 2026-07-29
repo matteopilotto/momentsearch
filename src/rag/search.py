@@ -147,17 +147,19 @@ def _media_url(video: dict | None, user_id: str, video_id: str) -> str | None:
     return f"/api/video/{video_id}?u={user_id}"
 
 
-def _deck_deeplink(video: dict | None, video_id: str, user_id: str, slide: int) -> str:
+def _deck_deeplink(video: dict | None, video_id: str, user_id: str, slide: int) -> str | None:
     """A slide deck's deeplink always opens the *source*, never a player
-    (FR-034/SC-005): the original URL for a URL-registered deck, or the
-    stored object for an uploaded one — either way with #page=<slide>."""
+    (FR-034/SC-005): the stored PDF when we have one, the original URL for a
+    URL-registered PDF deck, or None for a pre-change deck with neither —
+    either way with #page=<slide>."""
+    pdf_key = video.get("pdf_key") if video else None
+    if pdf_key:
+        base = (storage.presign_get(pdf_key) if storage.presign_capable()
+               else f"/api/deck/{video_id}.pdf?u={user_id}")
+        return f"{base}#page={slide}"
     if video and video.get("url"):
         return f"{video['url']}#page={slide}"
-    if video and video.get("storage_key"):
-        base = (storage.presign_get(video["storage_key"]) if storage.presign_capable()
-               else f"/api/video/{video_id}?u={user_id}")
-        return f"{base}#page={slide}"
-    return f"/api/video/{video_id}?u={user_id}#page={slide}"
+    return None
 
 
 def retrieve(question: str, user_id: str, *, top_k: int | None = None,

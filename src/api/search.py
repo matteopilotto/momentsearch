@@ -163,6 +163,21 @@ def frame(video_id: str, name: str, u: str | None = None):
                         headers={"Cache-Control": "public, max-age=86400"})
 
 
+@router.get("/api/deck/{video_id}.pdf")
+def deck_pdf(video_id: str, u: str | None = None):
+    if storage.presign_capable():
+        raise HTTPException(404, "Decks are served from object storage.")
+    uid = _uid(u)
+    row = db.get_video(video_id)
+    if row is None or row["user_id"] != uid or not row.get("pdf_key"):
+        raise HTTPException(404, "Deck PDF not found.")
+    path = storage.local_path(row["pdf_key"])
+    if not path.exists():
+        raise HTTPException(404, "Deck PDF not found.")
+    return FileResponse(path, media_type="application/pdf",
+                        headers={"Content-Disposition": "inline"})
+
+
 @router.get("/api/video/{video_id}")
 def video(video_id: str, u: str | None = None,
           range: str | None = Header(default=None)):
