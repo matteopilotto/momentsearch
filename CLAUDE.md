@@ -115,8 +115,9 @@ Both branches **always** run in parallel — there is deliberately no query rout
 
 1. **visual** — CLIP text-embed → Qdrant `moments`; **text** — bge/OpenAI query-embed → Qdrant `moments_text` (YouTube captions only).
 2. `_fuse()` — RRF (`1/(RRF_K+rank)`) per branch, bucket hits within `FUSION_WINDOW_S` of each other in the same video into one "moment", keep only the **best hit per modality** per window, ×`CROSS_MODAL_BOOST` when both modalities agree.
-3. **Gate 1** — abstain with no LLM call when *neither* raw per-branch best clears its threshold. Uses raw cosines, never the RRF score (RRF values are tiny by construction).
-4. Vision LLM sees frame + transcript excerpt per moment; `_validate_citations` strips invented `[n]`.
+3. `_rebalance()` — divides each moment's fused score by the ceiling its source *kind* could attain given the branches it reached in this result set (observed, not a per-kind table), so a paper or a deck isn't structurally outranked by a video purely for scoring on more branches; orders by that adjusted score. Runs between `_fuse()` and the per-document cap.
+4. **Gate 1** — abstain with no LLM call when *neither* raw per-branch best clears its threshold. Uses raw cosines, never the RRF (or rebalanced) score (RRF values are tiny by construction).
+5. Vision LLM sees frame + transcript excerpt per moment; `_validate_citations` strips invented `[n]`.
 
 ## Invariants to preserve
 

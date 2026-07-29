@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from typing import Any
 
 from .. import config, db, llm, storage
@@ -19,8 +20,8 @@ from ..config import (BRANCH_TOP_K, CONFIDENCE_THRESHOLD, CROSS_MODAL_BOOST,
 from . import vector_store
 from .embeddings import embed_query, embed_text
 
-ABSTAIN = ("I couldn't find that in your videos — nothing indexed looks "
-           "related to the question (neither what's on screen nor what's said).")
+ABSTAIN = ("I couldn't find that in your sources — nothing indexed looks "
+           "related to the question (neither what's shown nor what's said).")
 
 # A fixed rule, not a configurable knob (FR-015a/FR-031): a paper's or a
 # deck's own citations are capped so it can't crowd out every other source
@@ -31,6 +32,19 @@ MAX_CITATIONS_PER_DOCUMENT = 3
 def _seconds(ms: int) -> str:
     s = ms // 1000
     return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def _agrees(w: dict) -> bool:
+    """Whether a window earned the cross-modal agreement multiplier.
+
+    A window keyed by a locator (a page, a slide) is one addressed artifact
+    observed twice — its rendered image and its own text are two views of the
+    same unit, not independent corroboration. A window keyed by time is formed
+    when a frame and a spoken passage independently coincide at an instant,
+    which is genuine agreement. The multiplier rewards the second, not the
+    first — so it is a no-op for papers, which never produce a frame hit.
+    """
+    return w.get("locator") is None and {"frame", "text"} <= w["modalities"]
 
 
 def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
@@ -93,15 +107,67 @@ def _fuse(visual_hits: list[dict], text_hits: list[dict]) -> list[dict]:
     for w in windows:
         # Score = best frame + best transcript hit; ×boost when BOTH modalities
         # agree at this instant (two independent signals = strongest evidence).
-        # A document (paper/deck) slot is one artifact observed twice, not
-        # independent corroboration, so the boost applies only to videos
-        # (D-009/FR-032) — a no-op for papers, which never produce a frame hit.
         w["rrf"] = (w["frame"]["rrf"] if w["frame"] else 0.0) + \
                    (w["text"]["rrf"] if w["text"] else 0.0)
-        if w.get("locator") is None and {"frame", "text"} <= w["modalities"]:
+        w["boosted"] = _agrees(w)
+        if w["boosted"]:
             w["rrf"] *= CROSS_MODAL_BOOST
-    windows.sort(key=lambda w: w["rrf"], reverse=True)
     return windows
+
+
+def _kind_ceilings(windows: list[dict]) -> dict:
+    """The best fused score a kind could attain in *this* result set, from
+    which branches its windows actually reached: len(branches)/RRF_K, times
+    the agreement multiplier if any of its windows earned it. Coverage is
+    observed here, not declared, so a kind is used opaquely (never compared to
+    a literal) and a kind with zero windows simply has no entry — no reserved
+    position, no division by zero to guard against."""
+    by_kind: dict[Any, list[dict]] = {}
+    for w in windows:
+        by_kind.setdefault(w["kind"], []).append(w)
+    return {
+        kind: len(set().union(*(w["modalities"] for w in ws))) / RRF_K
+              * (CROSS_MODAL_BOOST if any(w["boosted"] for w in ws) else 1.0)
+        for kind, ws in by_kind.items()
+    }
+
+
+def _rebalance(windows: list[dict]) -> list[dict]:
+    """Order windows by score adjusted for cross-kind ceiling, not raw rrf.
+
+    adj = rrf / ceiling(kind) makes scores comparable across kinds: a kind
+    that could only ever reach one branch is scaled up relative to one that
+    reaches two or three, so ranking reflects relevance instead of which
+    branches a kind's evidence happens to score on (research R-001). rrf
+    itself is never mutated — the citation `score` field must keep reporting
+    the unadjusted fused value (FR-021)."""
+    ceilings = _kind_ceilings(windows)
+    for w in windows:
+        w["adj"] = w["rrf"] / ceilings[w["kind"]]
+    ordered = sorted(windows, key=lambda w: -w["adj"])
+
+    # Cross-kind tie-break: within each run of exactly-tied windows spanning
+    # more than one kind, order the kind-groups by a fixed identity key so
+    # repeated runs are deterministic (FR-004) without disturbing same-kind
+    # ties, which must keep today's order (FR-003). This can't be folded into
+    # the sort key above — "identity across kinds, insertion order within a
+    # kind" is not a total order in general (research R-004) — so it is
+    # applied only inside each tie run, where all members compare equal.
+    def identity(w: dict) -> Any:
+        return (w["video_id"], w["locator"] if w["locator"] is not None else w["t"])
+
+    result: list[dict] = []
+    for _, tie_run in groupby(ordered, key=lambda w: w["adj"]):
+        tie_run = list(tie_run)
+        if len({w["kind"] for w in tie_run}) <= 1:
+            result.extend(tie_run)
+            continue
+        groups: dict[Any, list[dict]] = {}
+        for w in tie_run:
+            groups.setdefault(w["kind"], []).append(w)
+        for kind in sorted(groups, key=lambda k: min(identity(w) for w in groups[k])):
+            result.extend(groups[kind])
+    return result
 
 
 def _cap_per_document(windows: list[dict]) -> list[dict]:
@@ -187,7 +253,7 @@ def retrieve(question: str, user_id: str, *, top_k: int | None = None,
                                          video_ids=video_ids)
         best_text = thits[0]["score"] if thits else 0.0
 
-    windows = _cap_per_document(_fuse(vhits, thits))[:k]
+    windows = _cap_per_document(_rebalance(_fuse(vhits, thits)))[:k]
     videos = db.videos_by_ids(sorted({w["video_id"] for w in windows}))
     citations = []
     for i, w in enumerate(windows, 1):
@@ -343,7 +409,7 @@ def ask(question: str, user_id: str, *, top_k: int | None = None,
     result: dict[str, Any] = {"question": question, "citations": citations}
 
     if not citations:
-        result.update(answer="No relevant moments were found. Try ingesting a video first.",
+        result.update(answer="No relevant moments were found. Try adding a source first.",
                       llm_used=False, abstained=True)
         return result
 

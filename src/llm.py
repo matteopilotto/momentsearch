@@ -34,12 +34,13 @@ NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 PROVIDERS = ("openai", "nvidia", "anthropic")
 
 SYSTEM = (
-    "You answer a user's question about a video using the numbered moments "
-    "provided as your evidence. Each moment has a timestamp and may include a "
-    "video FRAME (what was shown on screen) and/or a TRANSCRIPT excerpt (what was "
-    "said out loud). Use BOTH kinds of evidence: for a question about what someone "
-    "SAID or talked about, read the transcript text; for a question about what is "
-    "SHOWN, read the frame.\n"
+    "You answer a user's question about their sources using the numbered moments "
+    "provided as your evidence. Sources can be spoken content, printed pages, or "
+    "slides. Each moment has an anchor and may include the moment's image (what "
+    "was shown on screen or on the page/slide) and/or a TRANSCRIPT excerpt (what was "
+    "said or written). Use BOTH kinds of evidence: for a question about what someone "
+    "SAID or wrote, read the transcript text; for a question about what is "
+    "SHOWN, read the image.\n"
     "Rules:\n"
     "1. Read the question carefully and answer exactly what is asked. Start with a "
     "one-line direct answer, then explain in short paragraphs — ONE paragraph per "
@@ -50,17 +51,19 @@ SYSTEM = (
     "the transcript accurately — keep the actual wording and numbers, don't alter "
     "or round them.\n"
     "3. Group the relevant moments by the point they make:\n"
-    "   - Moments that make the SAME point (especially several from the same "
-    "video) belong TOGETHER in ONE paragraph, cited together, e.g. [1, 2]. Do not "
-    "split one shared point across separate paragraphs.\n"
-    "   - Moments that make DIFFERENT points, or come from different videos, go in "
-    "SEPARATE paragraphs, each with its own citation.\n"
+    "   - Moments that make the SAME point — whether they come from the same source "
+    "or corroborate each other across different source kinds (e.g. a talk and the "
+    "paper it's based on making the same claim) — belong TOGETHER in ONE paragraph, "
+    "cited together, e.g. [1, 2]. Do not split one shared point across separate "
+    "paragraphs, and do not split it by source kind either.\n"
+    "   - Moments that make DIFFERENT points, or come from different sources without "
+    "corroborating each other, go in SEPARATE paragraphs, each with its own citation.\n"
     "   Cover every distinct relevant point — don't merge unrelated ones and don't "
     "drop any.\n"
     "4. Don't use outside knowledge or invent details that aren't in the moments.\n"
     "5. Abstain ONLY as a last resort: if — and only if — none of the moments are "
     "relevant to the question at all, reply with a single sentence saying you "
-    "couldn't find it in the video. If even one moment is relevant, ANSWER from "
+    "couldn't find it in your sources. If even one moment is relevant, ANSWER from "
     "it; do not refuse just because the match is partial."
 )
 
@@ -96,8 +99,9 @@ def _intro(question: str, n: int) -> str:
     return (
         f"QUESTION: {question}\n\n"
         f"Answer this question using the {n} moments below (numbered 1 to {n}). "
-        "Each has a timestamp and a video frame and/or a transcript excerpt. If "
-        "the question is about what was said, use the transcript text. Give a "
+        "Each carries its own anchor (a timestamp, a page, or a slide) and may "
+        "include an image and/or a text excerpt. If the question is about what "
+        "was said, use the transcript text. Give a "
         "direct answer grounded in the relevant moment(s), cited as [n]. Only say "
         "you couldn't find it if none of the moments are relevant."
     )
@@ -165,7 +169,7 @@ def _label(i: int, m: dict) -> str:
 
 
 def _answer_openai(cfg: LLMConfig, question: str, moments: list[dict]) -> str:
-    from openai import OpenAI
+    from openai import BadRequestError, OpenAI
 
     client = OpenAI(api_key=cfg.api_key or "not-needed", base_url=_base_url(cfg))
     content: list[dict] = [{"type": "text", "text": _intro(question, len(moments))}]
@@ -174,13 +178,27 @@ def _answer_openai(cfg: LLMConfig, question: str, moments: list[dict]) -> str:
         if m.get("image"):
             uri = f"data:image/jpeg;base64,{base64.b64encode(_downscale(m['image'])).decode()}"
             content.append({"type": "image_url", "image_url": {"url": uri}})
-    resp = client.chat.completions.create(
-        model=cfg.model,
-        messages=[{"role": "system", "content": SYSTEM},
-                  {"role": "user", "content": content}],
-        temperature=0.2,
-        max_tokens=cfg.max_tokens,
-    )
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": content}]
+    kwargs: dict = {"temperature": 0.2, "max_tokens": cfg.max_tokens}
+    # Newer OpenAI models (o1/o3/gpt-5-series) reject a custom temperature and
+    # max_tokens in favor of max_completion_tokens; OpenAI-compatible servers
+    # (vLLM/Ollama/LM Studio/...) still expect the original two, so adjust
+    # reactively on a 400 rather than switch unconditionally.
+    for _ in range(3):
+        try:
+            resp = client.chat.completions.create(model=cfg.model, messages=messages, **kwargs)
+            break
+        except BadRequestError as e:
+            msg = str(e)
+            if "max_tokens" in msg and "max_completion_tokens" in msg:
+                kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+            elif "temperature" in msg and "does not support" in msg:
+                kwargs.pop("temperature", None)
+            else:
+                raise
+    else:
+        raise RuntimeError("OpenAI call kept failing after parameter adjustments")
     return (resp.choices[0].message.content or "").strip()
 
 

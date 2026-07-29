@@ -216,16 +216,21 @@ Implemented end-to-end in [src/rag/search.py](src/rag/search.py):
    **best hit per modality** is kept per window (the comment at
    [:61-65](src/rag/search.py#L61-L65) records the bug this fixed: a burst of near-identical frames
    out-summing a genuine cross-modal match); windows with both modalities get ×`CROSS_MODAL_BOOST`.
-3. **Gate 1 — free abstention** ([:225-229](src/rag/search.py#L225-L229)): if neither branch's *raw*
+3. **Rebalance** `_rebalance()`: each window's fused score is divided by the ceiling its source kind
+   could attain given the branches it reached in *this* result set (observed, not a per-kind table),
+   so a paper or a deck isn't structurally outranked by a video purely for scoring on more branches.
+   Runs between `_fuse()` and the per-document cap; the cap and the `TOP_K` trim are unchanged and
+   still run after it.
+4. **Gate 1 — free abstention** ([:225-229](src/rag/search.py#L225-L229)): if neither branch's *raw*
    best cosine clears its own threshold (`CONFIDENCE_THRESHOLD=0.2` visual,
    `TEXT_CONFIDENCE_THRESHOLD=0.35` text), return `ABSTAIN` with **no LLM call**. The gate
-   deliberately uses raw cosines, never the RRF score, which is tiny by construction.
-4. **Answer**: `_build_moments` pulls the frame JPEGs from object storage 6-way in parallel
+   deliberately uses raw cosines, never the RRF (or rebalanced) score, which is tiny by construction.
+5. **Answer**: `_build_moments` pulls the frame JPEGs from object storage 6-way in parallel
    ([:193-194](src/rag/search.py#L193-L194)); `llm.answer` downscales each to `LLM_IMAGE_MAX_PX`
    before it becomes image tokens ([src/llm.py:106-116](src/llm.py#L106-L116)).
-5. **Citation validation**: `_validate_citations` strips any `[n]` the model invented
+6. **Citation validation**: `_validate_citations` strips any `[n]` the model invented
    ([:170-179](src/rag/search.py#L170-L179)).
-6. **No-LLM fallback**: `_fallback_answer` ranks the closest moments and says plainly that it is
+7. **No-LLM fallback**: `_fallback_answer` ranks the closest moments and says plainly that it is
    similarity, not synthesis ([:158-167](src/rag/search.py#L158-L167)). This is what keeps retrieval
    keyless.
 
