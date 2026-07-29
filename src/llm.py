@@ -169,7 +169,7 @@ def _label(i: int, m: dict) -> str:
 
 
 def _answer_openai(cfg: LLMConfig, question: str, moments: list[dict]) -> str:
-    from openai import OpenAI
+    from openai import BadRequestError, OpenAI
 
     client = OpenAI(api_key=cfg.api_key or "not-needed", base_url=_base_url(cfg))
     content: list[dict] = [{"type": "text", "text": _intro(question, len(moments))}]
@@ -178,13 +178,27 @@ def _answer_openai(cfg: LLMConfig, question: str, moments: list[dict]) -> str:
         if m.get("image"):
             uri = f"data:image/jpeg;base64,{base64.b64encode(_downscale(m['image'])).decode()}"
             content.append({"type": "image_url", "image_url": {"url": uri}})
-    resp = client.chat.completions.create(
-        model=cfg.model,
-        messages=[{"role": "system", "content": SYSTEM},
-                  {"role": "user", "content": content}],
-        temperature=0.2,
-        max_tokens=cfg.max_tokens,
-    )
+    messages = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": content}]
+    kwargs: dict = {"temperature": 0.2, "max_tokens": cfg.max_tokens}
+    # Newer OpenAI models (o1/o3/gpt-5-series) reject a custom temperature and
+    # max_tokens in favor of max_completion_tokens; OpenAI-compatible servers
+    # (vLLM/Ollama/LM Studio/...) still expect the original two, so adjust
+    # reactively on a 400 rather than switch unconditionally.
+    for _ in range(3):
+        try:
+            resp = client.chat.completions.create(model=cfg.model, messages=messages, **kwargs)
+            break
+        except BadRequestError as e:
+            msg = str(e)
+            if "max_tokens" in msg and "max_completion_tokens" in msg:
+                kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+            elif "temperature" in msg and "does not support" in msg:
+                kwargs.pop("temperature", None)
+            else:
+                raise
+    else:
+        raise RuntimeError("OpenAI call kept failing after parameter adjustments")
     return (resp.choices[0].message.content or "").strip()
 
 
