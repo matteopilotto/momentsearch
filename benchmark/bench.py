@@ -470,6 +470,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--resilience", action="store_true",
                     help="crash a worker mid-ingest and assert no loss")
+    ap.add_argument("--accept-only", action="store_true",
+                    help="run only measure_accept_latency and exit (e.g. to time "
+                         "accept latency on a deployed API without the full gate)")
     ap.add_argument("--json", dest="json_out", default="", help="write results as JSON")
     ap.add_argument("--bench-user", default=os.getenv("BENCH_USER_ID", "bench"),
                     help="tenant the backfill is registered to (PURGED before every run)")
@@ -510,7 +513,17 @@ def main():
     if st != 200:
         sys.exit(f"GET /api/health -> {st}. Start the app first (docker compose up).")
 
-    results, failures = (resilience_run(args) if args.resilience else main_run(args))
+    if args.accept_only:
+        print("\n== accept latency only ==")
+        accept = measure_accept_latency(args.bench_user, args.accept_n)
+        results = {"accept_latency_p95_ms": {"value": round(accept, 1),
+                                             "target": SLA["accept_latency_p95_ms"],
+                                             "pass": accept <= SLA["accept_latency_p95_ms"]}}
+        failures = [] if results["accept_latency_p95_ms"]["pass"] else ["accept_latency_p95_ms"]
+        print(f"[{'PASS' if not failures else 'FAIL'}] accept_latency_p95_ms: "
+              f"{accept:.1f} (target {SLA['accept_latency_p95_ms']})")
+    else:
+        results, failures = (resilience_run(args) if args.resilience else main_run(args))
 
     if args.json_out:
         pathlib.Path(args.json_out).write_text(json.dumps(results, indent=2))
