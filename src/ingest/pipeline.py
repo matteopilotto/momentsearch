@@ -34,6 +34,7 @@ from .dedup import dedup
 from .frames import Frame, sample
 
 _UPLOAD_POOL = 8  # concurrent thumbnail PUTs (I/O-bound)
+_PAPER_EMBED_BATCH = 32  # chunks per embed_docs() call — own knob, not CLIP_BATCH (text branch)
 
 
 @task(name="fetch", retries=2, retry_delay_seconds=[30, 120])
@@ -196,11 +197,17 @@ def t_ingest_paper(video_id: str, user_id: str) -> tuple[int | None, str | None]
 
         vector_store.ensure_text_collection()
         vector_store.delete_video(user_id, video_id)  # drop stale points from prior runs
-        vecs = embed_docs([c["text"] for c in chunks])
-        vector_store.upsert_chunks(user_id, video_id, vecs, payloads=[
-            {"user_id": user_id, "video_id": video_id, "modality": "text",
-             "kind": "paper", "page": c["page"], "text": c["text"],
-             "embed_version": TEXT_EMBED_VERSION} for c in chunks])
+        # Batched so updated_at heartbeats during embed — embed_docs() on every
+        # chunk at once left large papers silent for minutes, which is longer
+        # than a lease can safely be (db.reclaim_orphaned reads updated_at).
+        for start in range(0, len(chunks), _PAPER_EMBED_BATCH):
+            batch = chunks[start:start + _PAPER_EMBED_BATCH]
+            vecs = embed_docs([c["text"] for c in batch])
+            vector_store.upsert_chunks(user_id, video_id, vecs, payloads=[
+                {"user_id": user_id, "video_id": video_id, "modality": "text",
+                 "kind": "paper", "page": c["page"], "text": c["text"],
+                 "embed_version": TEXT_EMBED_VERSION} for c in batch])
+            db.set_progress(video_id, min(1.0, (start + len(batch)) / len(chunks)))
 
         db.set_status(video_id, "indexed", title=derived_title, frame_count=len(chunks),
                       embed_version=TEXT_EMBED_VERSION, progress=1.0)

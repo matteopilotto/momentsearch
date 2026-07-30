@@ -12,7 +12,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from .config import DATABASE_URL, INFLIGHT_STATUSES
+from .config import DATABASE_URL, INFLIGHT_STATUSES, INGEST_LEASE_SECONDS, INGEST_MAX_ATTEMPTS
 
 _pool: ConnectionPool | None = None
 _pool_pid: int | None = None
@@ -190,6 +190,29 @@ def count_inflight() -> int:
             (list(INFLIGHT_STATUSES),),
         ).fetchone()
     return row["n"] if row else 0
+
+
+def reclaim_orphaned() -> list[dict]:
+    """Put back rows whose worker died mid-run: inflight (queued/fetching/
+    sampling/embedding) but not updated in INGEST_LEASE_SECONDS. A row that has
+    already burned INGEST_MAX_ATTEMPTS is marked 'failed' instead of retried
+    forever. Returns the reclaimed rows."""
+    with pool().connection() as conn:
+        return conn.execute(
+            """
+            UPDATE ms_videos
+               SET status   = CASE WHEN attempts >= %(max)s THEN 'failed' ELSE 'pending' END,
+                   error    = CASE WHEN attempts >= %(max)s
+                                   THEN 'abandoned after ' || attempts || ' attempts (worker lost)'
+                                   ELSE error END,
+                   progress = NULL, updated_at = now()
+             WHERE status = ANY(%(inflight)s)
+               AND updated_at < now() - make_interval(secs => %(lease)s)
+            RETURNING id, user_id, status, attempts
+            """,
+            {"max": INGEST_MAX_ATTEMPTS, "inflight": list(INFLIGHT_STATUSES),
+             "lease": INGEST_LEASE_SECONDS},
+        ).fetchall()
 
 
 def wfq_claim(limit: int) -> list[dict]:

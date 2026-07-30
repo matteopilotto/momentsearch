@@ -129,6 +129,14 @@ ENABLE_FAIR_DISPATCH = _envbool("ENABLE_FAIR_DISPATCH", True)
 # up FIFO inside Prefect and defeat the fairness.
 DISPATCH_MAX_INFLIGHT = _int("DISPATCH_MAX_INFLIGHT", _int("WORKER_CONCURRENCY", 2))
 DISPATCH_INTERVAL_S = _float("DISPATCH_INTERVAL_S", 3.0)  # how often the dispatcher tops up
+# Reclaim: a worker that dies mid-run (SIGKILL, OOM) leaves its row parked in
+# an inflight status forever — Prefect only redelivers runs it never started.
+# If a row hasn't moved (updated_at) in INGEST_LEASE_SECONDS, the dispatcher
+# treats its worker as lost and puts it back in 'pending' for someone else to
+# pick up, unless it has already burned INGEST_MAX_ATTEMPTS, in which case it
+# is marked 'failed' instead of retried forever.
+INGEST_LEASE_SECONDS = _int("INGEST_LEASE_SECONDS", 300)
+INGEST_MAX_ATTEMPTS = _int("INGEST_MAX_ATTEMPTS", 3)
 
 # --- Frame sampling (the biggest scaling lever) --------------------------------
 # interval: one frame every FRAME_INTERVAL_SEC (widened to respect MAX_FRAMES).
