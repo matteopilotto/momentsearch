@@ -110,7 +110,7 @@
     </div>
     <div id="videos" class="flex flex-wrap gap-2 mt-2"></div>
     <div id="scopeLine" class="hidden text-xs text-muted mt-3"></div>
-    <p id="libNote" class="text-xs text-muted mt-3">YouTube is searched by picture (frames) and transcript; uploads by picture only for now. First ingest downloads the models.</p>
+    <p id="libNote" class="text-xs text-muted mt-3">YouTube is searched by picture (frames) and transcript; uploads by picture only for now. Papers are searched by their text, slide decks by both slide image and slide text. First ingest downloads the models.</p>
   </section>
 
   <!-- RESULTS -->
@@ -167,7 +167,7 @@ function applyMode(){
     $("#heroSub").textContent='Add a YouTube URL or upload a file. MomentSearch finds the exact moments — and plays each one right beside the answer.';
     $("#modeLink").textContent='← Back to the sample';     $("#modeLink").href='/';
     $("#libTitle").textContent='Your videos';
-    $("#libNote").innerHTML='YouTube videos are searched by <b>both</b> what\'s shown (frames) and what\'s said (transcript). Uploaded files are searched by picture only for now — no transcript yet. Tip: unselect the samples to search only your own uploads.';
+    $("#libNote").innerHTML='YouTube videos are searched by <b>both</b> what\'s shown (frames) and what\'s said (transcript). Uploaded files are searched by picture only for now — no transcript yet. PDF papers are searched by their text; slide decks by <b>both</b> the slide image and the slide\'s text. Tip: unselect the samples to search only your own uploads.';
   } else {
     $("#heroBadge").innerHTML='● Sample project · four LLM talks, pre-indexed';
     $("#heroTitle").innerHTML='A Deep Dive into <span class="text-coral">LLMs</span>.';
@@ -225,15 +225,22 @@ async function loadVideos(){
   indexedIds.forEach(id=>{ if(!KNOWN.has(id)){ KNOWN.add(id); SELECTED.add(id); }});
   [...KNOWN].forEach(id=>{ if(!indexedIds.has(id)){ KNOWN.delete(id); SELECTED.delete(id); }});
 
-  const srcLabel=v=>v.is_sample?"sample":(v.source==="youtube"?"YouTube":"upload");
+  // A paper and a URL-registered deck both have source "pdf_url", so the source alone
+  // can't name them — `kind` does. Videos keep their YouTube/upload distinction.
+  const noun=v=>v.kind==="deck"?"deck":v.kind==="paper"?"paper":"video";
+  const srcLabel=v=>v.is_sample?"sample":(v.kind==="deck"||v.kind==="paper")?noun(v)
+    :(v.source==="youtube"?"YouTube":"upload");
+  // frame_count counts slides for a deck and text chunks for a paper, not frames.
+  const count=v=>v.kind==="deck"?`${v.frame_count||0} slides`
+    :v.kind==="paper"?`${v.frame_count||0} chunks`:`${v.frame_count||0}f`;
   const pct=v=>v.progress?` ${Math.round(v.progress*100)}%`:"";
   // A leading status indicator so each video's state is obvious at a glance.
   function badge(v){
     switch(v.status){
-      case "indexed":   return {icon:"✓", label:`${v.frame_count||0}f · ${srcLabel(v)}`, c:"text-[#1f7a43]"};
+      case "indexed":   return {icon:"✓", label:`${count(v)} · ${srcLabel(v)}`, c:"text-[#1f7a43]"};
       case "pending":   return {icon:"◷", label:"waiting (fair queue)", c:"text-[#8a6d1a]"};
       case "queued":    return {icon:"◷", label:"queued",           c:"text-[#8a6d1a]"};
-      case "fetching":  return {icon:"⏬", label:"fetching video…",  c:"text-[#8a6d1a]"};
+      case "fetching":  return {icon:"⏬", label:`fetching ${noun(v)}…`, c:"text-[#8a6d1a]"};
       case "sampling":  return {icon:"⏳", label:"sampling"+pct(v),  c:"text-[#8a6d1a]"};
       case "embedding": return {icon:"⏳", label:"embedding"+pct(v), c:"text-[#8a6d1a]"};
       case "failed":    return {icon:"⚠", label:"failed",           c:"text-coral2"};
