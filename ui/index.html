@@ -82,6 +82,7 @@
       <div id="addTabs" class="flex gap-2">
         <span class="tab active" data-tab="yt">YouTube URL</span>
         <span class="tab" data-tab="pp">PDF Paper</span>
+        <span class="tab" data-tab="dk">Deck URL</span>
         <span class="tab" data-tab="up">Upload</span>
       </div>
     </div>
@@ -99,6 +100,11 @@
         <input id="ppUrl" type="text" placeholder="https://arxiv.org/pdf/…"
           class="flex-1 min-w-[220px] bg-white border border-line rounded-xl px-4 py-2.5 text-sm outline-none focus:border-coral">
         <button id="ppBtn" class="bg-ink hover:bg-black text-white text-sm font-semibold rounded-xl px-5">Ingest</button>
+      </div>
+      <div id="tab-dk" class="hidden flex gap-2 flex-wrap">
+        <input id="dkUrl" type="text" placeholder="https://example.org/talks/keynote.pptx"
+          class="flex-1 min-w-[220px] bg-white border border-line rounded-xl px-4 py-2.5 text-sm outline-none focus:border-coral">
+        <button id="dkBtn" class="bg-ink hover:bg-black text-white text-sm font-semibold rounded-xl px-5">Ingest</button>
       </div>
       <div id="ingestStatus" class="text-sm text-muted mt-3 min-h-[20px]"></div>
     </div>
@@ -293,6 +299,7 @@ document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active")); t.classList.add("active");
   $("#tab-yt").classList.toggle("hidden",t.dataset.tab!=="yt");
   $("#tab-pp").classList.toggle("hidden",t.dataset.tab!=="pp");
+  $("#tab-dk").classList.toggle("hidden",t.dataset.tab!=="dk");
   $("#tab-up").classList.toggle("hidden",t.dataset.tab!=="up");
 });
 
@@ -331,6 +338,9 @@ $("#ytBtn").onclick=()=>{ const u=$("#ytUrl").value.trim(); if(!u)return;
 $("#ppBtn").onclick=()=>{ const u=$("#ppUrl").value.trim(); if(!u)return;
   $("#ppBtn").disabled=true; $("#ppUrl").value="";
   registerIngest({kind:"paper",url:u},[$("#ppBtn")]); };
+$("#dkBtn").onclick=()=>{ const u=$("#dkUrl").value.trim(); if(!u)return;
+  $("#dkBtn").disabled=true; $("#dkUrl").value="";
+  registerIngest({kind:"deck",url:u},[$("#dkBtn")]); };
 $("#upBtn").onclick=async()=>{ const f=$("#upFile").files[0]; if(!f)return;
   const st=$("#ingestStatus"); $("#upBtn").disabled=true;
   const isDeck = /\.(pdf|pptx)$/i.test(f.name);
